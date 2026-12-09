@@ -32,6 +32,13 @@ Local authentication uses **AzureCliCredential only**. App Service uses
 **ManagedIdentityCredential without a client ID**, selecting its system-assigned
 identity. There is no key, secret, browser-token, or credential-chain fallback.
 
+Keep private local inputs in this directory's ignored `local/` folder. Build
+outputs, caches, `artifacts/`, and root-level PDF, ZIP, and PEM files are ignored;
+infrastructure also excludes local parameter overrides (`*.parameters.local.json`).
+Source, tests, lockfiles, sanitized environment examples, and nested fixture
+directories remain trackable. Commit only deliberately sanitized fixtures;
+ignore rules do not inspect file contents or protect already tracked files.
+
 ## Content Understanding contract
 
 Fixed service: `https://foundry-sandbox-swc-mx01.services.ai.azure.com`.

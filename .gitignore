@@ -95,3 +95,17 @@ Desktop.ini
 
 # Local Azure onboarding session state
 .copilot-azure/
+
+# Drill extraction local inputs, caches, and deployment packages; nested fixtures remain trackable
+/src/drill-report-extract-frontend/.cache/
+/src/drill-report-extract-frontend/.vite/
+/src/drill-report-extract-frontend/.vitest/
+/src/drill-report-extract-frontend/local/
+/src/drill-report-extract-frontend/artifacts/
+/src/drill-report-extract-frontend/*.pdf
+/src/drill-report-extract-frontend/*.zip
+/src/drill-report-extract-frontend/*.pem
+/infra/drill-report-extraction/local/
+/infra/drill-report-extraction/*.zip
+/infra/drill-report-extraction/*.pem
+/infra/drill-report-extraction/*.parameters.local.json
