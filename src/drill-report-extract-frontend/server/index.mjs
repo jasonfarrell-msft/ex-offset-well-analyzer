@@ -1,0 +1,44 @@
+import { AzureCliCredential, ManagedIdentityCredential } from '@azure/identity';
+import { createApp } from './app.mjs';
+import { readConfig } from './config.mjs';
+import { ContentUnderstanding } from './content-understanding.mjs';
+import { logError } from './errors.mjs';
+
+const config = readConfig();
+const credential = config.authMode === 'managed-identity'
+  ? new ManagedIdentityCredential()
+  : new AzureCliCredential({ processTimeoutInMs: 15_000 });
+const analyzer = new ContentUnderstanding(config, credential);
+const readiness = { ready: false };
+let verifying = false;
+async function verifyAccess() {
+  if (verifying) return;
+  verifying = true;
+  try {
+    await analyzer.verify();
+    readiness.ready = true;
+  } catch (error) {
+    readiness.ready = false;
+    logError('analyzer_access_failed', error);
+  } finally {
+    verifying = false;
+  }
+}
+const app = createApp({ config, analyzer, readiness });
+const server = app.listen(config.port, config.onAzure ? '0.0.0.0' : '127.0.0.1', () => {
+  console.log(JSON.stringify({ event: 'listening', authentication: config.authMode }));
+});
+server.requestTimeout = 25_000;
+server.headersTimeout = 10_000;
+server.keepAliveTimeout = 5000;
+server.maxConnections = 50;
+void verifyAccess();
+const verificationTimer = setInterval(() => void verifyAccess(), 60_000);
+verificationTimer.unref();
+for (const signal of ['SIGINT', 'SIGTERM']) {
+  process.once(signal, () => {
+    clearInterval(verificationTimer);
+    server.close();
+    setTimeout(() => process.exit(0), 5000).unref();
+  });
+}

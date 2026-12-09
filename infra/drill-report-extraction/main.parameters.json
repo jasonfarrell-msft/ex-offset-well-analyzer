@@ -1,0 +1,17 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentParameters.json#",
+  "contentVersion": "1.0.0.0",
+  "parameters": {
+    "targetSubscriptionId": { "value": "bb4b2781-6739-4fa1-994e-4ad6ce55c59c" },
+    "appResourceGroupName": { "value": "rg-welladvisor-mx01" },
+    "foundryResourceGroupName": { "value": "rg-client-sandbox-eus2-mx01" },
+    "foundryAccountName": { "value": "foundry-sandbox-swc-mx01" },
+    "appServicePlanName": { "value": "asp-drill-extract-dev-da6a" },
+    "appServiceName": { "value": "app-drill-extract-dev-da6a" },
+    "location": { "value": "centralus" },
+    "environmentName": { "value": "drill-extract-dev-da6a" },
+    "sessionId": { "value": "da6acc81-f659-480a-8d10-e749b93b24be" },
+    "deployedBy": { "value": "Jason Farrell" },
+    "createdAt": { "value": "2026-12-08T21:36:44Z" }
+  }
+}

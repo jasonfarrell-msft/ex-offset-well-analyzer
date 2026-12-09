@@ -92,3 +92,6 @@ pnpm-debug.log*
 ._*
 Thumbs.db
 Desktop.ini
+
+# Local Azure onboarding session state
+.copilot-azure/

@@ -117,6 +117,7 @@ npm run build
 | `generate_dataset.py`, `src/drillrun_synth/`, `config/` | Deterministic synthetic release generator and versioned configurations |
 | `fabric/`, `scripts/` | Fabric notebook, SQL serving views, and supporting tools |
 | `src/app/` | Containerized web application, APIs, client, and app-specific setup |
+| `src/drill-report-extract-frontend/` | Independent anonymous React/PDF extraction app with a same-origin Azure Identity backend; see its setup guide |
 | `docs/`, `tests/` | Data/analysis contracts and project validation |
 
 For the API contract and offset workflow details, see
