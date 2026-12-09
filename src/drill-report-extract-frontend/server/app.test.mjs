@@ -85,3 +85,62 @@ test('uncertain analysis pauses further uploads and does not expose upstream dat
   assert.equal((await fetch(`${base}/api/config`).then(response => response.json())).enabled, false);
   assert.equal((await fetch(`${base}/api/analyses`, { method: 'POST', headers, body })).status, 503);
 });
+
+test('keeps admission closed during read-only recovery, then returns late results and reopens without another analysis', async t => {
+  let resolve;
+  let analyses = 0;
+  const recovery = new Promise(done => { resolve = done; });
+  const operation = `${config.endpoint}/contentunderstanding/analyzerResults/private-operation?api-version=${config.apiVersion}`;
+  const base = await serve(t, { analyzer: {
+    analyze: async () => {
+      analyses += 1;
+      const error = new AppError(504, 'analysis_timeout', 'Checking the existing operation.', { uncertain: true });
+      error.operation = operation;
+      throw error;
+    },
+    reconcile: address => { assert.equal(address, operation); return recovery; },
+  } });
+  const created = await fetch(`${base}/api/analyses`, { method: 'POST', headers, body }).then(response => response.json());
+  const state = await fetch(`${base}/api/analyses/${created.id}`).then(response => response.json());
+  assert.deepEqual(state, { status: 'recovering' });
+  assert.equal(JSON.stringify(state).includes(operation), false);
+  assert.equal((await fetch(`${base}/api/config`).then(response => response.json())).uploads, 'recovering');
+  assert.equal((await fetch(`${base}/api/analyses`, { method: 'POST', headers, body })).status, 503);
+  assert.equal(analyses, 1);
+  resolve({ tables: [] });
+  assert.deepEqual(await fetch(`${base}/api/analyses/${created.id}`).then(response => response.json()), {
+    status: 'succeeded', result: { tables: [] },
+  });
+  const ready = await fetch(`${base}/api/config`).then(response => response.json());
+  assert.equal(ready.enabled, true);
+  assert.equal(ready.uploads, 'ready');
+  assert.equal((await fetch(`${base}/api/health`).then(response => response.json())).uploads, 'ready');
+  assert.equal((await fetch(`${base}/api/analyses`, { method: 'POST', headers, body })).status, 202);
+  assert.equal(analyses, 2);
+});
+
+test('recovery unlocks only after a confirmed terminal state, and never resets the original reservation', async t => {
+  for (const uncertain of [false, true]) {
+    const base = await serve(t, {
+      config: { ...config, lifetimeRequests: 1 },
+      analyzer: {
+        analyze: async () => {
+          const error = new AppError(504, 'analysis_timeout', 'Checking.', { uncertain: true });
+          error.operation = 'private-only';
+          throw error;
+        },
+        reconcile: async () => { throw new AppError(502, uncertain ? 'poll_failed' : 'analysis_failed', 'Unavailable.', { uncertain }); },
+      },
+    });
+    const job = await fetch(`${base}/api/analyses`, { method: 'POST', headers, body }).then(response => response.json());
+    const state = await fetch(`${base}/api/analyses/${job.id}`).then(response => response.json());
+    assert.equal(state.status, 'failed');
+    assert.equal(state.error.code, uncertain ? 'recovery_unresolved' : 'analysis_failed');
+    const current = await fetch(`${base}/api/config`).then(response => response.json());
+    assert.equal(current.enabled, !uncertain);
+    assert.equal(current.uploads, uncertain ? 'paused' : 'ready');
+    const retry = await fetch(`${base}/api/analyses`, { method: 'POST', headers, body });
+    assert.equal(retry.status, uncertain ? 503 : 429);
+    if (!uncertain) assert.equal((await retry.json()).error.code, 'usage_limit');
+  }
+});

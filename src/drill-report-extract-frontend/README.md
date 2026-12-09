@@ -60,9 +60,38 @@ Document Intelligence. The token scope is
 
 Only exact HTTPS polling URLs on this Foundry host, with the expected result
 path and API version, are accepted. Authenticated requests never follow redirects.
-The billable POST is never retried. Polling is bounded by 100 attempts/five minutes,
-30-second network timeouts, and 2 MiB response limits. Uncertain upstream status
-pauses uploads until an operator investigates and restarts the process.
+The billable POST is never retried. Foreground polling uses an actual ten-minute
+deadline, 30-second network timeouts (shortened to the remaining deadline), and
+2 MiB response limits. Valid `Running`/`NotStarted` responses are not failures at
+five minutes or 100 polls. Transient GET transport failures, HTTP 408/429 and
+500/502/503/504 are retried without another analysis POST; `Retry-After` seconds
+and HTTP dates are respected, bounded by the remaining polling window.
+
+If foreground polling ends with uncertain status and a validated operation
+address, the server retains that address privately and keeps admission closed
+while reconciling **the same operation using GET only**, at most once per 30
+seconds for up to another 50 minutes. A confirmed success, failure, or
+cancellation reopens admission automatically, without refunding request/page
+reservations or bypassing the kill switch, readiness, rate, or lifetime limits.
+Transport errors, invalid status responses, missing/untrusted operation addresses,
+and recovery exhaustion never count as proof of completion. Unresolved status
+remains fail-closed and requires operator investigation; time alone cannot
+safely authorize another concurrent paid operation.
+
+The browser polls the original job for up to 14.5 minutes and shows recovery
+progress rather than submitting again. API config/health expose only coarse
+upload availability (`ready`, `busy`, `recovering`, `paused`, `disabled`, or
+`unavailable`), never upstream operation addresses. Availability refreshes every
+15 seconds, so an already-open tab notices recovery without a reload. Results
+still expire 15 minutes after creation; a later confirmed completion can release
+admission but its expired result is not restored. Logs include only fixed retry,
+recovery and error codes, never operation addresses or result contents.
+
+For an unresolved operation, investigate upstream status before restarting or
+explicitly submitting again. A restart loses in-memory operation tracking and
+quotas; it does not cancel Azure processing. Older app versions discarded the
+operation address at timeout, so their lost result cannot be recovered by this
+fix. No claim is made that every upstream analysis finishes within these limits.
 
 Nested objects and repeated arrays retain their paths. Scores come only from the
 specific field's returned `confidence`; zero is preserved, missing/invalid scores

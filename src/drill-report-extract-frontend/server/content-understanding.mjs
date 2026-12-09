@@ -1,5 +1,5 @@
 import { setTimeout as sleep } from 'node:timers/promises';
-import { AppError } from './errors.mjs';
+import { AppError, logError } from './errors.mjs';
 import { extractTables } from './results.mjs';
 
 const scope = 'https://cognitiveservices.azure.com/.default';
@@ -46,8 +46,8 @@ export class ContentUnderstanding {
     this.now = now;
   }
 
-  async request(url, options = {}) {
-    const signal = AbortSignal.timeout(30_000);
+  async request(url, options = {}, timeoutMs = 30_000) {
+    const signal = AbortSignal.timeout(Math.max(1, Math.min(30_000, Math.ceil(timeoutMs))));
     const token = await this.credential.getToken(scope, { abortSignal: signal });
     if (!token?.token) throw new AppError(503, 'identity_unavailable', 'The backend identity is unavailable.');
     return this.fetch(url, {
@@ -72,6 +72,7 @@ export class ContentUnderstanding {
   async analyze(bytes) {
     const c = this.config;
     let accepted = false;
+    let operation;
     try {
       // The billable POST is never retried, even when acceptance is uncertain.
       accepted = true;
@@ -81,54 +82,94 @@ export class ContentUnderstanding {
       );
       if (response.status !== 202) {
         await response.body?.cancel();
-        accepted = response.status >= 500;
+        // Only an explicit 4xx confirms rejection; other unexpected statuses may have accepted work.
+        accepted = response.status < 400 || response.status >= 500;
         throw new AppError(502, 'analysis_rejected', 'The analyzer could not accept this report. Contact the operator.', { uncertain: accepted });
       }
-      const operation = validateOperationLocation(response.headers.get('operation-location'), c);
-      let waitMs = 3000;
+      operation = validateOperationLocation(response.headers.get('operation-location'), c);
       await response.body?.cancel();
-      const deadline = this.now() + c.analysisTimeoutMs;
-      for (let attempt = 0; attempt < 100 && this.now() < deadline; attempt += 1) {
-        await this.delay(waitMs);
-        const poll = await this.request(operation);
-        if (poll.status === 429 || poll.status === 503) {
-          waitMs = retryDelay(poll.headers.get('retry-after'));
-          await poll.body?.cancel();
-          continue;
-        }
-        if (poll.status !== 200) {
-          await poll.body?.cancel();
-          throw new AppError(502, 'poll_failed', 'The analysis status could not be retrieved.', { uncertain: true });
-        }
-        const body = await readBoundedJson(poll);
-        const status = String(body.status).toLowerCase();
-        if (status === 'succeeded') {
-          accepted = false;
-          return extractTables(body.result);
-        }
-        if (status === 'failed' || status === 'canceled') {
-          accepted = false;
-          throw new AppError(502, 'analysis_failed', 'The analyzer could not extract this report. Try a clearer, supported PDF.');
-        }
-        if (!['running', 'notstarted'].includes(status)) {
-          throw new AppError(502, 'unknown_status', 'The analyzer returned an unexpected operation status.', { uncertain: true });
-        }
-        waitMs = retryDelay(poll.headers.get('retry-after'));
-      }
-      throw new AppError(504, 'analysis_timeout', 'Analysis exceeded five minutes. Its upstream status is uncertain; uploads are paused.', { uncertain: true });
     } catch (error) {
       if (error instanceof AppError) {
         if (accepted) error.uncertain = true;
+        if (operation) error.operation = operation;
         throw error;
       }
-      throw new AppError(502, 'upstream_unavailable', 'The analysis service could not be reached. Do not automatically retry; contact the operator.', { uncertain: accepted });
+      const failure = new AppError(502, 'upstream_unavailable', 'The analysis service could not be reached. Do not automatically retry; contact the operator.', { uncertain: accepted });
+      if (operation) failure.operation = operation;
+      throw failure;
+    }
+    return this.poll(operation, this.config.analysisTimeoutMs, 3000);
+  }
+
+  async reconcile(operation) {
+    return this.poll(validateOperationLocation(operation, this.config), this.config.recoveryTimeoutMs, this.config.recoveryPollMs);
+  }
+
+  async poll(operation, timeoutMs, intervalMs) {
+    const deadline = this.now() + timeoutMs;
+    let waitMs = intervalMs;
+    let resolved = false;
+    try {
+      while (this.now() < deadline) {
+        await this.delay(Math.min(waitMs, deadline - this.now()));
+        if (this.now() >= deadline) break;
+        let poll;
+        let body;
+        try {
+          poll = await this.request(operation, {}, deadline - this.now());
+        } catch {
+          logError('analysis_poll_retry', new AppError(502, 'poll_transport', 'Status check temporarily unavailable.'));
+          waitMs = 30_000;
+          continue;
+        }
+        try {
+          if ([408, 429, 500, 502, 503, 504].includes(poll.status)) {
+            waitMs = retryDelay(poll.headers.get('retry-after'), this.now(), intervalMs);
+            await poll.body?.cancel();
+            logError('analysis_poll_retry', new AppError(502, 'poll_transient', 'Status check temporarily unavailable.'));
+            continue;
+          }
+          if (poll.status !== 200) {
+            await poll.body?.cancel();
+            throw new AppError(502, 'poll_failed', 'The analysis status could not be retrieved.');
+          }
+          body = await readBoundedJson(poll);
+        } catch (error) {
+          if (!(error instanceof TypeError) && !['TimeoutError', 'AbortError'].includes(error.name)
+              && !(error instanceof AppError && error.code === 'identity_unavailable')) throw error;
+          logError('analysis_poll_retry', new AppError(502, 'poll_transport', 'Status check temporarily unavailable.'));
+          waitMs = 30_000;
+          continue;
+        }
+        const status = String(body.status).toLowerCase();
+        if (status === 'succeeded') {
+          resolved = true;
+          return extractTables(body.result);
+        }
+        if (status === 'failed' || status === 'canceled') {
+          resolved = true;
+          throw new AppError(502, 'analysis_failed', 'The analyzer could not extract this report. Try a clearer, supported PDF.');
+        }
+        if (!['running', 'notstarted'].includes(status)) {
+          throw new AppError(502, 'unknown_status', 'The analyzer returned an unexpected operation status.');
+        }
+        waitMs = retryDelay(poll.headers.get('retry-after'), this.now(), intervalMs);
+      }
+      throw new AppError(504, 'analysis_timeout', 'Analysis is taking longer than expected. Uploads remain paused while the existing operation is checked. Do not resubmit it.');
+    } catch (error) {
+      const failure = error instanceof AppError ? error
+        : new AppError(502, 'upstream_unavailable', 'The analysis status is unavailable. Do not resubmit this report.');
+      failure.uncertain = !resolved;
+      // Private server-only recovery context; publicError/logError never serialize it.
+      if (!resolved) failure.operation = operation;
+      throw failure;
     }
   }
 }
 
-function retryDelay(value) {
-  if (!value) return 3000;
+function retryDelay(value, now, minimum) {
+  if (!value) return minimum;
   const seconds = Number(value);
-  const milliseconds = Number.isFinite(seconds) ? seconds * 1000 : Date.parse(value) - Date.now();
-  return Number.isFinite(milliseconds) ? Math.min(30_000, Math.max(3000, milliseconds)) : 3000;
+  const milliseconds = Number.isFinite(seconds) ? seconds * 1000 : Date.parse(value) - now;
+  return Number.isFinite(milliseconds) ? Math.max(minimum, milliseconds) : minimum;
 }

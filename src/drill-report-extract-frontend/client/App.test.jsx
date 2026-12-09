@@ -133,3 +133,45 @@ test('leaves the busy state on analysis failure without advancing or automatical
   await act(async () => { await vi.advanceTimersByTimeAsync(9000); });
   expect(fetch).toHaveBeenCalledTimes(3);
 });
+
+test('keeps polling the same job beyond six minutes and reviews a recovered result without another POST', async () => {
+  vi.useFakeTimers();
+  const started = Date.now();
+  const fetch = vi.fn(async (url, options) => {
+    if (url === '/api/config') return { ok: true, json: async () => ({ enabled: true, maxBytes: 100, maxPages: 10 }) };
+    if (options?.method === 'POST') return { ok: true, json: async () => ({ id: 'existing-job', status: 'running' }) };
+    expect(url).toBe('/api/analyses/existing-job');
+    return { ok: true, json: async () => Date.now() - started > 7 * 60_000
+      ? { status: 'succeeded', result: { tables: [] } }
+      : { status: Date.now() - started > 6 * 60_000 ? 'recovering' : 'running' } };
+  });
+  vi.stubGlobal('fetch', fetch);
+  await act(async () => { render(<App />); });
+  fireEvent.change(screen.getByLabelText('Report PDF'), { target: { files: [new File(['%PDF-test'], 'report.pdf')] } });
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Extract report' })); });
+  await act(async () => { await vi.advanceTimersByTimeAsync(6.5 * 60_000); });
+  expect(screen.getByRole('status').textContent).toContain('Checking the same operation');
+  expect(screen.getByRole('button', { name: 'Extracting report...' }).disabled).toBe(true);
+  await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+  expect(screen.getByRole('heading', { name: 'Review results' })).toBeTruthy();
+  expect(fetch.mock.calls.filter(([, options]) => options?.method === 'POST')).toHaveLength(1);
+});
+
+test('refreshes upload availability after server recovery without resubmitting a file', async () => {
+  vi.useFakeTimers();
+  let recovered = false;
+  const fetch = vi.fn(async url => {
+    expect(url).toBe('/api/config');
+    return { ok: true, json: async () => ({
+      enabled: recovered, uploads: recovered ? 'ready' : 'recovering', maxBytes: 100, maxPages: 10,
+    }) };
+  });
+  vi.stubGlobal('fetch', fetch);
+  await act(async () => { render(<App />); });
+  expect(screen.getByLabelText('Report PDF').disabled).toBe(true);
+  expect(screen.getByRole('status').textContent).toContain('reopen automatically');
+  recovered = true;
+  await act(async () => { await vi.advanceTimersByTimeAsync(15_000); });
+  expect(screen.getByLabelText('Report PDF').disabled).toBe(false);
+  expect(fetch).toHaveBeenCalledTimes(2);
+});

@@ -20,7 +20,7 @@ export class AdmissionGate {
     }
     this.attempts.push(now);
     if (!this.config.enabled || this.paused) {
-      throw new AppError(503, 'analysis_paused', 'Uploads are paused. Contact the operator.');
+      throw new AppError(503, 'analysis_paused', 'A previous analysis is unresolved or uploads are disabled. Wait for status recovery; contact the operator if this persists.');
     }
     if (this.busy) {
       throw new AppError(429, 'busy', 'Another report is being processed. Try again later.');
@@ -47,5 +47,9 @@ export class AdmissionGate {
   release({ uncertain = false } = {}) {
     this.busy = false;
     if (uncertain) this.paused = true;
+  }
+
+  resolveUncertainty() {
+    this.paused = false;
   }
 }

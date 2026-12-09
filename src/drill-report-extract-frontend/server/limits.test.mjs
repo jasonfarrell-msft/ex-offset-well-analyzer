@@ -33,3 +33,18 @@ test('Azure never falls back to CLI or user-assigned identity and uploads defaul
   assert.throws(() => readConfig({ WEBSITE_INSTANCE_ID: 'test', AZURE_AUTH_MODE: 'azure-cli' }));
   assert.throws(() => readConfig({ WEBSITE_INSTANCE_ID: 'test', PUBLIC_ORIGIN: 'https://test.azurewebsites.net', AZURE_CLIENT_ID: 'test' }));
 });
+
+test('resolving uncertainty reopens only admission, without refunding quota or overriding the kill switch', () => {
+  const config = readConfig({ ANALYSIS_ENABLED: 'true', MAX_REQUESTS_PER_PROCESS: '1' });
+  const gate = new AdmissionGate(config);
+  gate.acquire(); gate.reserve(1); gate.release({ uncertain: true });
+  assert.throws(() => gate.acquire(), { code: 'analysis_paused' });
+  gate.resolveUncertainty();
+  gate.acquire();
+  assert.throws(() => gate.acquire(), { code: 'busy' });
+  assert.throws(() => gate.reserve(1), { code: 'usage_limit' });
+  gate.release();
+  const disabled = new AdmissionGate(readConfig({}));
+  disabled.resolveUncertainty();
+  assert.throws(() => disabled.acquire(), { code: 'analysis_paused' });
+});

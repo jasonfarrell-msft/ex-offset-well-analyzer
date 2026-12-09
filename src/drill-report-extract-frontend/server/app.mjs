@@ -10,6 +10,9 @@ export function createApp({ config, analyzer, readiness, now = Date.now, validat
   const app = express();
   const gate = new AdmissionGate(config, now);
   const jobs = new Map();
+  let recovering = false;
+  const uploadState = () => !config.enabled ? 'disabled' : !readiness.ready ? 'unavailable'
+    : gate.paused ? recovering ? 'recovering' : 'paused' : gate.busy ? 'busy' : 'ready';
   app.disable('x-powered-by');
   app.set('trust proxy', false);
   app.use(helmet({
@@ -28,11 +31,13 @@ export function createApp({ config, analyzer, readiness, now = Date.now, validat
       status: readiness.ready ? 'ok' : 'unavailable',
       analyzerAccess: readiness.ready ? 'verified' : 'unverified',
       authentication: config.authMode === 'managed-identity' ? 'system-assigned' : 'azure-cli',
+      uploads: uploadState(),
     });
   });
   app.get('/api/config', (_req, res) => res.json({
     maxBytes: config.maxBytes, maxPages: config.maxPages,
     enabled: config.enabled && !gate.paused && readiness.ready,
+    uploads: uploadState(), pollTimeoutMs: config.retentionMs - 30_000,
   }));
   app.post('/api/analyses', async (req, res, next) => {
     let acquired = false;
@@ -66,10 +71,33 @@ export function createApp({ config, analyzer, readiness, now = Date.now, validat
         job.result = result;
         gate.release();
       }).catch(error => {
-        job.status = 'failed';
-        job.error = publicError(error);
-        gate.release({ uncertain: error instanceof AppError ? error.uncertain : true });
-        logError('analysis_failed', error);
+        const uncertain = error instanceof AppError ? error.uncertain : true;
+        gate.release({ uncertain });
+        if (uncertain && error.operation && typeof analyzer.reconcile === 'function') {
+          recovering = true;
+          job.status = 'recovering';
+          logError('analysis_recovering', error);
+          void Promise.resolve().then(() => analyzer.reconcile(error.operation)).then(result => {
+            job.status = 'succeeded';
+            job.result = result;
+            gate.resolveUncertainty();
+            console.info(JSON.stringify({ event: 'analysis_recovered', status: 'succeeded' }));
+          }).catch(failure => {
+            job.status = 'failed';
+            job.error = publicError(failure);
+            if (failure instanceof AppError && !failure.uncertain) {
+              gate.resolveUncertainty();
+              logError('analysis_recovered', failure);
+            } else {
+              job.error = { code: 'recovery_unresolved', message: 'The previous analysis could not be resolved safely. Uploads remain paused; contact the operator. Do not resubmit this report.' };
+              logError('analysis_recovery_failed', failure);
+            }
+          }).finally(() => { recovering = false; });
+        } else {
+          job.status = 'failed';
+          job.error = publicError(error);
+          logError('analysis_failed', error);
+        }
       });
       res.status(202).set('Retry-After', '3').json({ id, status: job.status });
     } catch (error) {

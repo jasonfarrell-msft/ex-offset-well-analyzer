@@ -118,7 +118,7 @@ export function App() {
   const controller = useRef(null);
   const stepHeading = useRef(null);
   const previousStep = useRef(step);
-  const busy = phase === 'uploading' || phase === 'analyzing';
+  const busy = ['uploading', 'analyzing', 'recovering'].includes(phase);
 
   useEffect(() => {
     if (previousStep.current !== step) {
@@ -130,9 +130,22 @@ export function App() {
 
   useEffect(() => {
     const abort = new AbortController();
-    fetch('/api/config', { signal: abort.signal, cache: 'no-store' }).then(readResponse).then(setConfig)
-      .catch(error => { if (!abort.signal.aborted) setError(error.message); });
-    return () => { abort.abort(); controller.current?.abort(); };
+    let refreshing = false;
+    async function refresh() {
+      if (refreshing) return;
+      refreshing = true;
+      try {
+        const response = await fetch('/api/config', {
+          signal: AbortSignal.any([abort.signal, AbortSignal.timeout(15_000)]), cache: 'no-store',
+        }).then(readResponse);
+        if (!abort.signal.aborted) setConfig(response);
+      } catch (error) {
+        if (!abort.signal.aborted) setError(`Service availability could not be checked. ${error.message}`);
+      } finally { refreshing = false; }
+    }
+    void refresh();
+    const timer = setInterval(() => void refresh(), 15_000);
+    return () => { clearInterval(timer); abort.abort(); controller.current?.abort(); };
   }, []);
 
   async function submit(event) {
@@ -157,13 +170,14 @@ export function App() {
       });
       const job = await readResponse(response);
       setPhase('analyzing');
-      const deadline = Date.now() + 6 * 60 * 1000;
+      const deadline = Date.now() + (config.pollTimeoutMs ?? 14.5 * 60 * 1000);
       while (Date.now() < deadline && !abort.signal.aborted) {
         await new Promise(resolve => setTimeout(resolve, 3000));
         if (abort.signal.aborted) return;
         const state = await fetch(`/api/analyses/${job.id}`, {
           signal: AbortSignal.any([abort.signal, AbortSignal.timeout(15_000)]), cache: 'no-store',
         }).then(readResponse);
+        if (state.status === 'recovering') setPhase('recovering');
         if (state.status === 'succeeded') {
           if (controller.current !== abort || abort.signal.aborted) return;
           setAnalysis({ result: state.result, file: submittedFile });
@@ -173,7 +187,7 @@ export function App() {
         }
         if (state.status === 'failed') throw new Error(state.error?.message ?? 'Analysis failed.');
       }
-      throw new Error('Status polling timed out. The analysis may still be running; do not immediately upload again.');
+      throw new Error('This result view is expiring. The server will continue checking the existing analysis before accepting another upload. Do not automatically resubmit this report.');
     } catch (error) {
       if (!abort.signal.aborted) {
         const networkFailure = error instanceof TypeError || error.name === 'TimeoutError';
@@ -214,23 +228,26 @@ export function App() {
           onChange={event => { setFile(event.target.files?.[0] ?? null); setError(''); setAnalysis(null); setPhase('idle'); }} />
         <p className="privacy">Only upload documents you are authorized to share with Azure Content Understanding. This app does not persist documents or results. Microsoft may retain processing data for up to 24 hours; processing can be global. Server-side results expire after 15 minutes or a restart. Already displayed values remain in this tab until you choose another report, reload, or close it.</p>
         <button className="extract" type="submit" disabled={!file || !config?.enabled || busy}>
-          {phase === 'uploading' ? 'Uploading PDF...' : phase === 'analyzing' ? 'Extracting report...' : 'Extract report'}
+          {phase === 'uploading' ? 'Uploading PDF...' : busy ? 'Extracting report...' : 'Extract report'}
         </button>
       </form>
       <div role="status" aria-live="polite" aria-atomic="true" className={busy ? 'busy-panel' : 'status'}>
         {!config && !error && 'Connecting to the extraction service...'}
-        {config && !config.enabled && 'Uploads are paused or the analyzer is unavailable. Contact the operator.'}
+        {config && !config.enabled && (config.uploads === 'recovering'
+          ? 'The previous analysis is still being checked. Uploads will reopen automatically only after its completion is confirmed.'
+          : 'Uploads are paused or the analyzer is unavailable. Contact the operator.')}
         {busy && <>
           <div className="busy-heading"><span className="busy-spinner" aria-hidden="true" />
             <div><strong>{phase === 'uploading' ? 'Uploading and validating your PDF' : 'Extracting your report'}</strong>
               <p>{phase === 'uploading' ? 'Checking your document before extraction. Please keep this page open.'
-                : 'Content Understanding is extracting fields. This can take up to five minutes. No need to submit again.'}</p>
+                : phase === 'recovering' ? 'The analysis is taking longer than expected. Checking the same operation without uploading or charging for another analysis.'
+                  : 'Content Understanding is extracting fields. Complex reports can take more than five minutes. No need to submit again.'}</p>
             </div>
           </div>
           <div className="busy-track" aria-hidden="true"><span /></div>
           <ol className="busy-stages" aria-label="Analysis stages">
             <li className={phase === 'uploading' ? 'active' : 'complete'}>Upload & validate</li>
-            <li className={phase === 'analyzing' ? 'active' : undefined}>Extract fields</li>
+            <li className={phase !== 'uploading' ? 'active' : undefined}>Extract fields</li>
             <li>Ready to review</li>
           </ol>
         </>}

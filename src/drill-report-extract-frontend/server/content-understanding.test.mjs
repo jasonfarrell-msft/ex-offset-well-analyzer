@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { ContentUnderstanding, validateOperationLocation, readBoundedJson } from './content-understanding.mjs';
 import { readConfig } from './config.mjs';
+import { publicError } from './errors.mjs';
 
 const config = readConfig({});
 const location = `${config.endpoint}/contentunderstanding/analyzerResults/result-123?api-version=${config.apiVersion}`;
@@ -56,10 +57,64 @@ test('does not retry a billable POST after an ambiguous failure', async () => {
   assert.equal(calls, 1);
 });
 
-test('bounds poll attempts and pauses on uncertain timeout', async () => {
-  let calls = 0;
+for (const status of [200, 201, 204, 301, 302, 500, 503]) {
+  test(`unexpected POST ${status} remains uncertain without retrying or polling`, async () => {
+    const methods = [];
+    const client = new ContentUnderstanding(config, credential, {
+      fetchImpl: async (_url, options) => {
+        methods.push(options.method ?? 'GET');
+        return new Response(null, { status });
+      },
+    });
+    await assert.rejects(client.analyze(Buffer.from('test')), {
+      code: 'analysis_rejected', uncertain: true,
+    });
+    assert.deepEqual(methods, ['POST']);
+  });
+}
+
+for (const status of [400, 401, 403, 404, 408, 409, 422, 429, 499]) {
+  test(`explicit POST ${status} is a confirmed rejection without retrying or polling`, async () => {
+    const methods = [];
+    const client = new ContentUnderstanding(config, credential, {
+      fetchImpl: async (_url, options) => {
+        methods.push(options.method ?? 'GET');
+        return new Response(null, { status });
+      },
+    });
+    await assert.rejects(client.analyze(Buffer.from('test')), {
+      code: 'analysis_rejected', uncertain: false,
+    });
+    assert.deepEqual(methods, ['POST']);
+  });
+}
+
+test('continues a documented Running operation beyond five minutes and 100 polls without another POST', async () => {
+  let clock = 0;
+  let posts = 0;
+  let polls = 0;
   const client = new ContentUnderstanding(config, credential, {
-    delay: async () => {},
+    now: () => clock, delay: async ms => { clock += ms; },
+    fetchImpl: async (_url, options) => {
+      if (options.method === 'POST') {
+        posts += 1;
+        return new Response(null, { status: 202, headers: { 'Operation-Location': location } });
+      }
+      polls += 1;
+      return Response.json(polls < 130 ? { status: 'Running' } : { status: 'Succeeded', result: { contents: [] } });
+    },
+  });
+  assert.deepEqual((await client.analyze(Buffer.from('test'))).tables, []);
+  assert.equal(posts, 1);
+  assert.equal(polls, 130);
+  assert.equal(clock, 390_000);
+});
+
+test('bounds actual elapsed polling, retains private recovery context and never polls past the deadline', async () => {
+  let calls = 0;
+  let clock = 0;
+  const client = new ContentUnderstanding({ ...config, analysisTimeoutMs: 6000 }, credential, {
+    now: () => clock, delay: async ms => { clock += ms; },
     fetchImpl: async () => {
       calls += 1;
       return calls === 1
@@ -67,8 +122,72 @@ test('bounds poll attempts and pauses on uncertain timeout', async () => {
         : Response.json({ status: 'Running' });
     },
   });
-  await assert.rejects(client.analyze(Buffer.from('test')), { code: 'analysis_timeout', uncertain: true });
-  assert.equal(calls, 101);
+  await assert.rejects(client.analyze(Buffer.from('test')), error => {
+    assert.equal(error.code, 'analysis_timeout');
+    assert.equal(error.uncertain, true);
+    assert.equal(error.operation, location);
+    assert.equal(JSON.stringify(publicError(error)).includes(location), false);
+    return true;
+  });
+  assert.equal(calls, 2);
+  assert.equal(clock, 6000);
+});
+
+test('retries only safe GETs after transport, throttling and server failures, honoring Retry-After', async () => {
+  let clock = Date.parse('2026-12-01T00:00:00Z');
+  const waits = [];
+  const methods = [];
+  const responses = [
+    () => { throw new Error('private token acquisition failure'); },
+    () => new Response(null, { status: 429, headers: { 'Retry-After': new Date(clock + 40_000).toUTCString() } }),
+    () => new Response(null, { status: 500, headers: { 'Retry-After': '8' } }),
+    () => Response.json({ status: 'NotStarted' }),
+    () => Response.json({ status: 'Running' }),
+    () => Response.json({ status: 'Succeeded', result: { contents: [] } }),
+  ];
+  const client = new ContentUnderstanding(config, credential, {
+    now: () => clock, delay: async ms => { waits.push(ms); clock += ms; },
+    fetchImpl: async (_url, options) => {
+      methods.push(options.method ?? 'GET');
+      return options.method === 'POST'
+        ? new Response(null, { status: 202, headers: { 'Operation-Location': location } })
+        : responses.shift()();
+    },
+  });
+  await client.analyze(Buffer.from('test'));
+  assert.deepEqual(methods, ['POST', 'GET', 'GET', 'GET', 'GET', 'GET', 'GET']);
+  assert.deepEqual(waits, [3000, 30_000, 40_000, 8000, 3000, 3000]);
+});
+
+test('reconciliation uses only the validated existing operation and is bounded on unresolved status', async () => {
+  let clock = 0;
+  let calls = 0;
+  const client = new ContentUnderstanding({ ...config, recoveryTimeoutMs: 90_000 }, credential, {
+    now: () => clock, delay: async ms => { clock += ms; },
+    fetchImpl: async (url, options) => {
+      assert.equal(url, location);
+      assert.equal(options.method, undefined);
+      calls += 1;
+      return Response.json({ status: 'Running' });
+    },
+  });
+  await assert.rejects(client.reconcile(location.replace(config.endpoint, 'https://attacker.invalid')), { code: 'invalid_operation' });
+  assert.equal(calls, 0);
+  await assert.rejects(client.reconcile(location), { uncertain: true, code: 'analysis_timeout' });
+  assert.equal(clock, 90_000);
+  assert.equal(calls, 2);
+});
+
+test('reconciliation distinguishes confirmed terminal failure or cancellation from uncertain protocol errors', async () => {
+  for (const status of ['Failed', 'Canceled', 'Unexpected']) {
+    const client = new ContentUnderstanding(config, credential, {
+      delay: async () => {}, fetchImpl: async () => Response.json({ status }),
+    });
+    await assert.rejects(client.reconcile(location), {
+      code: status === 'Unexpected' ? 'unknown_status' : 'analysis_failed',
+      uncertain: status === 'Unexpected',
+    });
+  }
 });
 
 test('caps upstream response bytes', async () => {
