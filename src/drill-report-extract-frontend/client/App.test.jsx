@@ -2,6 +2,9 @@ import React from 'react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { App, Results, confidenceLabel } from './App.jsx';
+vi.mock('./DocumentViewer.jsx', () => ({
+  DocumentViewer: ({ file }) => <section aria-label="Original PDF">{file.name}</section>,
+}));
 
 beforeEach(() => { vi.spyOn(window, 'scrollTo').mockImplementation(() => {}); });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); vi.useRealTimers(); });
@@ -101,7 +104,8 @@ test('shows real busy phases, blocks duplicate uploads and advances through revi
   expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Process report' }));
   expect(screen.getByRole('button', { name: 'Process' }).disabled).toBe(true);
   expect(screen.getByText(/No data will be saved/)).toBeTruthy();
-  expect(screen.queryByText('Synthetic Well')).toBeNull();
+  expect(screen.getByText('Synthetic Well')).toBeTruthy();
+  expect(screen.queryByRole('region', { name: 'Original PDF' })).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Back to review' }));
   expect(screen.getByText('Synthetic Well')).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: 'Choose another report' }));

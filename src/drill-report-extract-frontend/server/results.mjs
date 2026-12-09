@@ -1,4 +1,5 @@
 import { AppError } from './errors.mjs';
+import { sourceRegions } from './grounding.mjs';
 
 const valueKeys = {
   string: 'valueString', date: 'valueDate', time: 'valueTime',
@@ -13,9 +14,10 @@ export function extractTables(result) {
   let count = 0;
   let truncated = false;
   const tables = [];
+  const sourceBudget = { remaining: 4000 };
   for (const [index, content] of result.contents.entries()) {
     const rows = [];
-    const append = (path, value, confidence) => {
+    const append = (path, value, confidence, source) => {
       if (count >= 2000) { truncated = true; return; }
       const text = value === null || value === undefined ? 'Not extracted' : String(value);
       if (text.length > 4000 || path.length > 1000) truncated = true;
@@ -24,6 +26,7 @@ export function extractTables(result) {
         value: text.length > 4000 ? `${text.slice(0, 4000)} [truncated]` : text,
         confidence: typeof confidence === 'number' && Number.isFinite(confidence)
           && confidence >= 0 && confidence <= 1 ? confidence : null,
+        ...sourceRegions(source, content, sourceBudget),
       });
       count += 1;
     };
@@ -35,15 +38,15 @@ export function extractTables(result) {
       }
       const value = field[valueKeys[field.type]];
       if (field.type === 'object' && value && typeof value === 'object') {
-        append(path, 'Object', field.confidence);
+        append(path, 'Object', field.confidence, field.source);
         for (const [name, child] of Object.entries(value)) visit(child, `${path}.${name}`, depth + 1);
       } else if (field.type === 'array' && Array.isArray(value)) {
-        append(path, `${value.length} item${value.length === 1 ? '' : 's'}`, field.confidence);
+        append(path, `${value.length} item${value.length === 1 ? '' : 's'}`, field.confidence, field.source);
         for (const [item, child] of value.entries()) visit(child, `${path}[${item + 1}]`, depth + 1);
       } else if (field.type === 'json' && value !== undefined) {
-        append(path, JSON.stringify(value), field.confidence);
+        append(path, JSON.stringify(value), field.confidence, field.source);
       } else {
-        append(path, value, field.confidence);
+        append(path, value, field.confidence, field.source);
       }
     };
     for (const [name, field] of Object.entries(content.fields ?? {})) visit(field, name);

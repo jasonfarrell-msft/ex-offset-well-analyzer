@@ -23,7 +23,7 @@ test('preserves nested/repeated values and independent confidence including zero
     { path: 'Runs[1].Missing', value: 'Not extracted', confidence: null },
     { path: 'Runs[2]', value: 'Object', confidence: 0.9 },
     { path: 'Runs[2].Number', value: '2', confidence: null },
-  ]);
+  ].map(row => ({ ...row, sources: [] })));
 });
 
 test('marks oversized values and excess rows as incomplete without inventing fields', () => {

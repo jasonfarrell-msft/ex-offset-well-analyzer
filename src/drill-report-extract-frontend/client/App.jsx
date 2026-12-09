@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { DocumentViewer } from './DocumentViewer.jsx';
 
 export function confidenceLabel(value) {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 1
@@ -6,17 +7,18 @@ export function confidenceLabel(value) {
     : 'Unavailable';
 }
 
-export function Results({ result }) {
+export function Results({ result, onSelectSource, selection }) {
   return <div className="results">
     <p>Expand a group to review its fields. Confidence comes from the analyzer; missing scores are unavailable, not zero. Compare values against the original PDF.</p>
     {result.truncated && <p className="notice" role="alert">This result exceeds display limits. Some paths, values, or rows are truncated; this is not a complete report.</p>}
     {result.warnings && <p className="notice" role="alert">The analyzer reported warnings. Review this extraction against the original PDF.</p>}
     {result.tables.length === 0 && <p>No structured fields were extracted from this report.</p>}
-    {result.tables.map((table, index) => <ResultTable table={table} key={index} />)}
+    {onSelectSource && <p>Choose a source page to highlight that field. Locations are unavailable when the analyzer did not return valid grounding; no outlines are guessed.</p>}
+    {result.tables.map((table, index) => <ResultTable table={table} tableIndex={index} key={index} onSelectSource={onSelectSource} selection={selection} />)}
   </div>;
 }
 
-function ResultTable({ table }) {
+function ResultTable({ table, tableIndex, onSelectSource, selection }) {
   const [expanded, setExpanded] = useState(() => new Set());
   const roots = [];
   const stack = [];
@@ -52,8 +54,8 @@ function ResultTable({ table }) {
     <h2 className="table-title">{table.name}</h2>
     <div className="table-scroll" tabIndex="0" role="region" aria-label={`${table.name} extracted fields`}>
         <table><caption className="sr-only">{table.name}: expandable field groups, values, and confidence</caption>
-          <thead><tr><th scope="col">Field / repeated item</th><th scope="col">Extracted value</th><th scope="col">Confidence</th></tr></thead>
-          <tbody>{visible.map(node => <tr key={node.index} className={node.children.length ? 'group-row' : undefined}>
+          <thead><tr><th scope="col">Field / repeated item</th><th scope="col">Extracted value</th><th scope="col">Confidence</th>{onSelectSource && <th scope="col">Source</th>}</tr></thead>
+          <tbody>{visible.map(node => <tr key={node.index} className={`${node.children.length ? 'group-row' : ''} ${selection?.id === `${tableIndex}-${node.index}` ? 'selected-row' : ''}`}>
             <th scope="row" title={node.row.path}>
               <div className="field-name" style={{ '--depth': node.depth }}>
                 {node.children.length ? <button className="tree-toggle" type="button"
@@ -67,9 +69,33 @@ function ResultTable({ table }) {
             </th>
             <td className="field-value">{node.row.value}</td>
             <td className={confidenceLabel(node.row.confidence) === 'Unavailable' ? 'unavailable' : 'confidence'}>{confidenceLabel(node.row.confidence)}</td>
+            {onSelectSource && <td className="source-cell">
+              {node.row.sources?.length ? node.row.sources.map((source, regionIndex) => <button
+                type="button" className="source-button" key={regionIndex}
+                aria-label={`Show ${node.row.path} on page ${source.pageNumber}, region ${regionIndex + 1}`}
+                aria-pressed={selection?.id === `${tableIndex}-${node.index}` && selection?.regionIndex === regionIndex}
+                onClick={() => onSelectSource({ id: `${tableIndex}-${node.index}`, path: node.row.path, source, regionIndex })}>
+                Page {source.pageNumber}<span className="sr-only">, region {regionIndex + 1}</span>
+              </button>) : <span className="unavailable">Location unavailable</span>}
+              {node.row.sourceIncomplete && <span className="source-incomplete">Some locations unavailable</span>}
+            </td>}
           </tr>)}</tbody>
         </table>
     </div>
+  </div>;
+}
+
+function Review({ result, file }) {
+  const [selection, setSelection] = useState(null);
+  const regions = useMemo(() => result.tables.flatMap((table, tableIndex) =>
+    table.rows.flatMap((row, rowIndex) => (row.sources ?? []).map((source, regionIndex) => ({
+      id: `${tableIndex}-${rowIndex}`, path: row.path, source, regionIndex,
+    })))), [result]);
+  return <div className="review-layout">
+    <DocumentViewer file={file} regions={regions} selection={selection} />
+    <section className="review-fields" aria-label="Extracted values"><h2>Extracted values</h2>
+      <Results result={result} selection={selection} onSelectSource={setSelection} />
+    </section>
   </div>;
 }
 
@@ -86,7 +112,8 @@ export function App() {
   const [file, setFile] = useState(null);
   const [phase, setPhase] = useState('idle');
   const [error, setError] = useState('');
-  const [result, setResult] = useState(null);
+  const [analysis, setAnalysis] = useState(null);
+  const result = analysis?.result;
   const [step, setStep] = useState(1);
   const controller = useRef(null);
   const stepHeading = useRef(null);
@@ -112,12 +139,13 @@ export function App() {
     event.preventDefault();
     if (!file || !config?.enabled || busy || controller.current) return;
     setError('');
-    setResult(null);
+    setAnalysis(null);
     if (!file.name.toLowerCase().endsWith('.pdf') || file.size === 0 || file.size > config.maxBytes) {
       setError('Choose a non-empty PDF document of at most 2 MiB.');
       return;
     }
     const abort = new AbortController();
+    const submittedFile = file;
     controller.current = abort;
     setPhase('uploading');
     let postStarted = false;
@@ -137,7 +165,8 @@ export function App() {
           signal: AbortSignal.any([abort.signal, AbortSignal.timeout(15_000)]), cache: 'no-store',
         }).then(readResponse);
         if (state.status === 'succeeded') {
-          setResult(state.result);
+          if (controller.current !== abort || abort.signal.aborted) return;
+          setAnalysis({ result: state.result, file: submittedFile });
           setPhase('succeeded');
           setStep(2);
           return;
@@ -159,14 +188,14 @@ export function App() {
   }
 
   function startAnother() {
-    setResult(null);
+    setAnalysis(null);
     setFile(null);
     setError('');
     setPhase('idle');
     setStep(1);
   }
 
-  return <main>
+  return <main className={step === 2 ? 'review-workspace' : undefined}>
     <header className="masthead"><span className="brand-mark" aria-hidden="true">DR</span><span>WELL HISTORY <span className="brand-divider">/</span> DOCUMENT WORKSPACE</span><span className="demo-badge">PREVIEW</span></header>
     <ol className="steps" aria-label="Report steps">
       {['Upload & extract', 'Review results', 'Process'].map((label, index) => <li key={label}
@@ -182,7 +211,7 @@ export function App() {
       <form onSubmit={submit} aria-label="Upload drill report" aria-busy={busy}>
         <label className="file-label" htmlFor="report">Report PDF</label>
         <input id="report" type="file" accept=".pdf,application/pdf" disabled={busy || !config?.enabled}
-          onChange={event => { setFile(event.target.files?.[0] ?? null); setError(''); setResult(null); setPhase('idle'); }} />
+          onChange={event => { setFile(event.target.files?.[0] ?? null); setError(''); setAnalysis(null); setPhase('idle'); }} />
         <p className="privacy">Only upload documents you are authorized to share with Azure Content Understanding. This app does not persist documents or results. Microsoft may retain processing data for up to 24 hours; processing can be global. Server-side results expire after 15 minutes or a restart. Already displayed values remain in this tab until you choose another report, reload, or close it.</p>
         <button className="extract" type="submit" disabled={!file || !config?.enabled || busy}>
           {phase === 'uploading' ? 'Uploading PDF...' : phase === 'analyzing' ? 'Extracting report...' : 'Extract report'}
@@ -211,8 +240,8 @@ export function App() {
     {step === 2 && result && <section className="review-card" aria-labelledby="review-heading">
       <span className="eyebrow">STEP 2 / CHECK THE EXTRACTION</span>
       <h1 className="step-title" id="review-heading" ref={stepHeading} tabIndex={-1}>Review results</h1>
-      <p className="report-context">{file?.name}</p>
-      <Results result={result} />
+      <p className="report-context">{analysis.file.name}</p>
+      <Review result={result} file={analysis.file} />
       <div className="step-actions">
         <button className="secondary" onClick={startAnother}>Choose another report</button>
         <button className="extract" onClick={() => setStep(3)}>Looks good <span aria-hidden="true">&rarr;</span></button>
@@ -221,10 +250,11 @@ export function App() {
     {step === 3 && result && <section className="review-card" aria-labelledby="process-heading">
       <span className="eyebrow">STEP 3 / NEXT ACTION</span>
       <h1 className="step-title" id="process-heading" ref={stepHeading} tabIndex={-1}>Process report</h1>
-      <p className="report-context">{file?.name}</p>
+      <p className="report-context">{analysis.file.name}</p>
       <div className="review-complete"><strong>Review complete</strong>
         <p>{result.tables.reduce((total, table) => total + table.rows.length, 0)} extracted rows ready for the next step.</p>
       </div>
+      <Results result={result} />
       <div className="process-area"><button className="process" disabled aria-describedby="process-help">Process</button>
         <p id="process-help">Coming soon. Processing and saving are not available; the future persistence destination has not been selected. No data will be saved.</p>
       </div>

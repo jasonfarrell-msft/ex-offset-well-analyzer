@@ -127,14 +127,93 @@ The UI has three steps. Upload/analyze in Step 1; success automatically replaces
 the upload screen with **Review results** in Step 2 and moves focus to its heading
 at the top of the page. Object/array groups expand and collapse with native
 keyboard-accessible buttons; nested children are indented and retain their own
-confidence. **Looks good** advances to Step 3, which contains the green, disabled
-**Process** placeholder. Back to review keeps the current result; choosing another
-report clears it from the UI.
+confidence. Review places the original PDF on the left and the extracted field
+table on the right (stacked on smaller screens). **Looks good** advances to Step 3,
+which shows the field table alone and the green, disabled **Process** placeholder.
+Back to review keeps the current result; choosing another report clears it from
+the UI.
 
 Uploads and extraction show an indeterminate, reduced-motion-aware busy indicator
 with real phase messaging, not estimated percentages. Duplicate submissions are
 blocked while work is in flight. Saving, Fabric integration, and other persistence
 remain **not implemented**.
+
+### Original PDF and source outlines
+
+The submitted `File` and its result remain paired in React memory. PDF.js renders
+that same local file, not a document URL, iframe, or remote viewer. No Storage
+account, SAS, extra upload, browser storage, or new Azure permission is needed.
+The original is released when another report is chosen, on reload, or tab close;
+the browser's own file picker retains no app-managed copy. Moving to Process
+unmounts the viewer and disposes its workers/canvases; Back to review opens the
+same in-memory file again.
+
+The backend preserves each field's own `source` using the documented
+`D(page,x1,y1,x2,y2,x3,y3,x4,y4)` quadrilateral and
+`D(page,left,top,width,height)` formats, including semicolon-separated regions.
+Page numbers are absolute and one-based. Coordinates are normalized against
+the owning content's `pages` dimensions and `unit`, never inferred from field
+text, confidence, ancestors, or array position. Invalid, missing, ambiguous,
+out-of-bounds, or degenerate sources are unavailable. Bounds are 16,384 source
+characters, 32 regions per row, and 4,000 regions per result, in addition to
+existing row/depth/value limits. Partial source data is disclosed on the row.
+
+Source buttons identify the field, page, and region for keyboard/screen-reader
+users; selection jumps to that page and centers its source while retaining
+keyboard focus. All valid returned sources on the current page are outlined.
+Selected outlines have a thicker dashed border, not just a different color.
+Fit width, bounded zoom, resize, and user quarter-turns use the same PDF/SVG
+geometry. CU's `angle` is text skew and is not applied as page rotation.
+
+**Coordinate limitation:** CU documents top-left rendered-page inch coordinates,
+but does not specify native PDF rotation/crop/UserUnit conventions. Outlines
+are therefore limited to unrotated PDFs with zero-origin page boxes, UserUnit 1,
+inch grounding, and matching physical page dimensions (within one PDF point).
+Native rotated/cropped/scaled or mismatched pages still render, with an explicit
+source-location-unavailable message rather than potentially incorrect outlines.
+User rotation of supported pages is handled. No new Azure request was used to
+guess native transform behavior; extending support needs a verified paired
+CU/PDF fixture or explicit service contract.
+
+PDF.js and its parser/renderer workers, CMaps, fonts, image decoders, and ICC assets
+are pinned and served from this application. No CDN, scripting manager, XFA,
+annotation/link layer, or arbitrary document URL loading is used. PDF rendering
+disables annotations and WebAssembly; the existing Content Security Policy is
+not weakened. Parser logs do not expose document content. Preview failures show
+fixed messages and do not discard extracted fields.
+
+Local preview allows at most 2 MiB/10 pages, renders one page at a time, caps the
+backing canvas at 8 megapixels and intermediate canvas budget at 32 MB, and times
+out load/render operations after 15 seconds. Cleanup cancels renders and destroys
+owned workers, forcibly terminating them after one second if needed. Images above
+8 megapixels and unsupported PDF features can be omitted; the preview explicitly
+warns about this. These are resource safeguards, not a hard browser memory/security
+sandbox: compressed images/vector complexity and main-thread rendering fallback
+can still affect responsiveness. Use a trusted original-document viewer if
+anything appears missing. The visual canvas has no selectable PDF text; the
+accessible extracted-field table remains available.
+
+Grounding references:
+[preview REST result example](https://learn.microsoft.com/en-us/rest/api/contentunderstanding/content-analyzers/get-result?view=rest-contentunderstanding-2026-06-01-preview),
+[source formats, units, and pages](https://learn.microsoft.com/en-us/azure/ai-services/content-understanding/document/elements#source).
+The configured analyzer/API preview limitation above remains unchanged.
+
+### Browser verification without Azure
+
+```sh
+npx playwright install chromium
+npm run build
+npm run test:browser
+```
+
+Browser tests serve the production build and existing security headers with Azure
+disabled, intercept analysis responses locally, and generate only fictional
+three-page PDFs. They cover real canvas rendering, source mapping, multipage
+selection, zoom/rotation, desktop/mobile layout, keyboard focus, worker cleanup,
+and the table-only Process step. Set `REVIEW_ARTIFACTS` to an absolute directory
+to save desktop, mobile, page-two, rotated/zoomed, and Process screenshots.
+These mocks do not verify a live analyzer's grounding quality or undocumented
+native-PDF transform semantics. Never upload real/private PDFs for these tests.
 
 ## App Service deployment
 
