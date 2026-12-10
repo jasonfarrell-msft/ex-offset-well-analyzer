@@ -3,6 +3,7 @@ import { createApp } from './app.mjs';
 import { readConfig } from './config.mjs';
 import { ContentUnderstanding } from './content-understanding.mjs';
 import { logError } from './errors.mjs';
+import { createFabricProcessor } from './fabric.mjs';
 
 const config = readConfig();
 const credential = config.authMode === 'managed-identity'
@@ -24,7 +25,7 @@ async function verifyAccess() {
     verifying = false;
   }
 }
-const app = createApp({ config, analyzer, readiness });
+const app = createApp({ config, analyzer, readiness, processor: createFabricProcessor() });
 const server = app.listen(config.port, config.onAzure ? '0.0.0.0' : '127.0.0.1', () => {
   console.log(JSON.stringify({ event: 'listening', authentication: config.authMode }));
 });

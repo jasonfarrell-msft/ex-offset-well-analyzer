@@ -14,14 +14,17 @@ const credential = { getToken: async scope => {
 test('uses binary analyzeBinary, authenticates only fixed URLs, and polls actual confidence', async () => {
   const calls = [];
   const bytes = Buffer.from('%PDF-test');
+  const rawResult = { contents: [{ fields: {
+    Well: { type: 'string', valueString: 'Synthetic', confidence: 0.93, source: 'D(1,1,1,2,2)' },
+    Notes: { type: 'string', valueString: 'x'.repeat(5000), confidence: 0.7 },
+  }, tables: [{ rowCount: 1, columnCount: 1, cells: [{ content: 'Raw cell', rowIndex: 0, columnIndex: 0 }] }],
+  markdown: 'Full raw text' }], warnings: [{ code: 'SyntheticWarning' }] };
   const client = new ContentUnderstanding(config, credential, {
     delay: async () => {},
     fetchImpl: async (url, options) => {
       calls.push({ url, options });
       if (calls.length === 1) return new Response(null, { status: 202, headers: { 'Operation-Location': location } });
-      return Response.json({ status: 'Succeeded', result: { contents: [{ fields: {
-        Well: { type: 'string', valueString: 'Synthetic', confidence: 0.93 },
-      } }] } });
+      return Response.json({ status: 'Succeeded', result: rawResult });
     },
   });
   const result = await client.analyze(bytes);
@@ -31,7 +34,14 @@ test('uses binary analyzeBinary, authenticates only fixed URLs, and polls actual
   assert.equal(calls[0].options.headers.Authorization, 'Bearer test-only-token');
   assert.equal(calls[0].options.redirect, 'error');
   assert.equal(calls[1].url, location);
-  assert.equal(result.tables[0].rows[0].confidence, 0.93);
+  assert.equal(result.extracted.tables[0].rows[0].confidence, 0.93);
+  assert.equal(result.extracted.truncated, true);
+  assert.ok(result.extracted.tables[0].rows[1].value.endsWith('[truncated]'));
+  assert.equal(result.rawResult.contents[0].fields.Notes.valueString.length, 5000);
+  assert.deepEqual(result.rawResult, rawResult);
+  const recovered = await client.reconcile(location);
+  assert.deepEqual(recovered, result);
+  assert.equal(calls.filter(call => call.options.method === 'POST').length, 1);
 });
 
 test('rejects untrusted operation locations before sending a bearer token', () => {
@@ -104,7 +114,7 @@ test('continues a documented Running operation beyond five minutes and 100 polls
       return Response.json(polls < 130 ? { status: 'Running' } : { status: 'Succeeded', result: { contents: [] } });
     },
   });
-  assert.deepEqual((await client.analyze(Buffer.from('test'))).tables, []);
+  assert.deepEqual((await client.analyze(Buffer.from('test'))).extracted.tables, []);
   assert.equal(posts, 1);
   assert.equal(polls, 130);
   assert.equal(clock, 390_000);

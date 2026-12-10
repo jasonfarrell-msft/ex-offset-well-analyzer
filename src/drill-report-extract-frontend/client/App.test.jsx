@@ -63,11 +63,11 @@ test('rejects an oversized local file without uploading', async () => {
   expect(screen.queryByRole('heading', { name: 'Review results' })).toBeNull();
 });
 
-test('shows real busy phases, blocks duplicate uploads and advances through review to disabled processing without saving', async () => {
+test('shows real busy phases, blocks duplicate uploads and keeps processing disabled without configuration', async () => {
   vi.useFakeTimers();
   let acceptUpload;
   const upload = new Promise(resolve => { acceptUpload = resolve; });
-  const file = new File(['%PDF-test'], 'synthetic.pdf', { type: 'application/pdf' });
+  const file = new File(['%PDF-test'], 'synthetic é #%.pdf', { type: 'application/pdf' });
   const fetch = vi.fn()
     .mockResolvedValueOnce({ ok: true, json: async () => ({ enabled: true, maxBytes: 2 * 1024 * 1024, maxPages: 10 }) })
     .mockReturnValueOnce(upload)
@@ -94,6 +94,7 @@ test('shows real busy phases, blocks duplicate uploads and advances through revi
   expect(fetch.mock.calls[1][0]).toBe('/api/analyses');
   expect(fetch.mock.calls[1][1].body).toBe(file);
   expect(fetch.mock.calls[1][1].headers['Content-Type']).toBe('application/pdf');
+  expect(fetch.mock.calls[1][1].headers['X-Drill-File-Name']).toBe('synthetic%20%C3%A9%20%23%25.pdf');
   expect(fetch.mock.calls[2][0]).toBe('/api/analyses/opaque-test-job');
   expect(screen.getByText('Synthetic Well')).toBeTruthy();
   expect(screen.queryByRole('heading', { name: 'Choose a drill report' })).toBeNull();
@@ -103,7 +104,7 @@ test('shows real busy phases, blocks duplicate uploads and advances through revi
   fireEvent.click(screen.getByRole('button', { name: 'Looks good' }));
   expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Process report' }));
   expect(screen.getByRole('button', { name: 'Process' }).disabled).toBe(true);
-  expect(screen.getByText(/No data will be saved/)).toBeTruthy();
+  expect(screen.getByText(/Fabric processing is not configured/)).toBeTruthy();
   expect(screen.getByText('Synthetic Well')).toBeTruthy();
   expect(screen.queryByRole('region', { name: 'Original PDF' })).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Back to review' }));
@@ -112,6 +113,94 @@ test('shows real busy phases, blocks duplicate uploads and advances through revi
   expect(screen.getByLabelText('Report PDF').value).toBe('');
   expect(screen.getByRole('button', { name: 'Extract report' }).disabled).toBe(true);
   expect(fetch).toHaveBeenCalledTimes(4);
+});
+
+async function openProcess(processResponse, { configured = true } = {}) {
+  vi.useFakeTimers();
+  const result = { tables: [{ name: 'Document 1', rows: [
+    { path: 'Well', value: 'Synthetic Well', confidence: 0 },
+    { path: 'Runs[1].Depth', value: '1000 ft', confidence: null },
+  ] }], warnings: false, truncated: false };
+  const fetch = vi.fn(async (url, options) => {
+    if (url === '/api/config') return { ok: true, json: async () => ({
+      enabled: true, processingEnabled: configured, maxBytes: 100, maxPages: 10,
+    }) };
+    if (url === '/api/process') return processResponse(options);
+    if (options?.method === 'POST') return { ok: true, json: async () => ({ id: 'existing-analysis', status: 'running' }) };
+    return { ok: true, json: async () => ({ status: 'succeeded', result }) };
+  });
+  vi.stubGlobal('fetch', fetch);
+  await act(async () => { render(<App />); });
+  fireEvent.change(screen.getByLabelText('Report PDF'), { target: { files: [new File(['%PDF-test'], 'synthetic.pdf')] } });
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Extract report' })); });
+  await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+  fireEvent.click(screen.getByRole('button', { name: 'Looks good' }));
+  return { fetch, result };
+}
+
+test('processes the complete extracted payload once, shows accessible busy state, completes and resets', async () => {
+  let finish;
+  const pending = new Promise(resolve => { finish = resolve; });
+  const { fetch, result } = await openProcess(() => pending);
+  const button = screen.getByRole('button', { name: 'Process', exact: true });
+  expect(button.disabled).toBe(false);
+  await act(async () => { fireEvent.click(button); fireEvent.click(button); });
+  const calls = fetch.mock.calls.filter(([url]) => url === '/api/process');
+  expect(calls).toHaveLength(1);
+  expect(calls[0][1].headers).toEqual({ 'Content-Type': 'application/json', 'X-Drill-Process': '1' });
+  expect(JSON.parse(calls[0][1].body)).toEqual({ analysisId: 'existing-analysis', data: result });
+  expect(screen.getByRole('button', { name: 'Processing...' }).disabled).toBe(true);
+  expect(screen.getByRole('button', { name: 'Back to review' }).disabled).toBe(true);
+  expect(screen.getByRole('button', { name: 'Choose another report' }).disabled).toBe(true);
+  expect(screen.getByRole('status').textContent).toContain('Sending the extracted data to Fabric');
+  expect(screen.queryByRole('heading', { name: 'Complete' })).toBeNull();
+  await act(async () => { finish({ ok: true, json: async () => ({ status: 'succeeded' }) }); });
+  expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Complete' }));
+  expect(screen.getByText('Report processed successfully')).toBeTruthy();
+  expect(screen.getByRole('list', { name: 'Report steps' }).children).toHaveLength(4);
+  fireEvent.click(screen.getByRole('button', { name: 'Process another document' }));
+  expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Choose a drill report' }));
+  expect(screen.getByLabelText('Report PDF').value).toBe('');
+  expect(screen.queryByText('Synthetic Well')).toBeNull();
+  expect(screen.getByRole('button', { name: 'Extract report' }).disabled).toBe(true);
+});
+
+test('shows processing errors without advancing or automatically retrying', async () => {
+  const { fetch } = await openProcess(async () => ({ ok: false, json: async () => ({
+    error: { code: 'fabric_unavailable', message: 'Fabric processing is not configured.' },
+  }) }));
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Process', exact: true })); });
+  expect(screen.getByRole('alert').textContent).toContain('not configured');
+  expect(screen.getByRole('heading', { name: 'Process report' })).toBeTruthy();
+  expect(screen.queryByRole('heading', { name: 'Complete' })).toBeNull();
+  await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+  expect(fetch.mock.calls.filter(([url]) => url === '/api/process')).toHaveLength(1);
+});
+
+test('quarantines uncertain browser submission without automatic or manual duplicate processing', async () => {
+  const { fetch } = await openProcess(async () => { throw new TypeError('Network interrupted'); });
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Process', exact: true })); });
+  expect(screen.getByRole('alert').textContent).toContain('Do not resubmit');
+  expect(screen.getByRole('button', { name: 'Process', exact: true }).disabled).toBe(true);
+  expect(screen.queryByRole('heading', { name: 'Complete' })).toBeNull();
+  expect(fetch.mock.calls.filter(([url]) => url === '/api/process')).toHaveLength(1);
+});
+
+test('does not complete when the processing response does not confirm success', async () => {
+  await openProcess(async () => ({ ok: true, json: async () => ({ status: 'running' }) }));
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Process', exact: true })); });
+  expect(screen.getByRole('alert').textContent).toContain('did not confirm');
+  expect(screen.getByRole('button', { name: 'Process', exact: true }).disabled).toBe(true);
+  expect(screen.queryByRole('heading', { name: 'Complete' })).toBeNull();
+});
+
+test('does not permit a duplicate write when the processing acknowledgement is unreadable', async () => {
+  const { fetch } = await openProcess(async () => ({ ok: true, json: async () => { throw new SyntaxError('Unreadable response'); } }));
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Process', exact: true })); });
+  expect(screen.getByRole('alert').textContent).toContain('Do not resubmit');
+  expect(screen.getByRole('button', { name: 'Process', exact: true }).disabled).toBe(true);
+  expect(screen.queryByRole('heading', { name: 'Complete' })).toBeNull();
+  expect(fetch.mock.calls.filter(([url]) => url === '/api/process')).toHaveLength(1);
 });
 
 test('leaves the busy state on analysis failure without advancing or automatically retrying', async () => {

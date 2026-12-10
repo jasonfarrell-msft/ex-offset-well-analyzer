@@ -10,7 +10,7 @@ const headers = { Origin: config.publicOrigin, 'X-Drill-Upload': '1', 'Content-T
 const body = Buffer.from('%PDF-test');
 async function serve(t, options = {}) {
   const server = createApp({
-    config, analyzer: { analyze: async () => ({ tables: [] }) },
+    config, analyzer: { analyze: async () => ({ extracted: { tables: [] }, rawResult: { contents: [] } }) },
     readiness: { ready: true }, validate: async () => 1, ...options,
   }).listen(0, '127.0.0.1');
   await once(server, 'listening');
@@ -46,7 +46,7 @@ test('admits only one upload, returns opaque expiring no-store results, and neve
   const job = await created.json();
   assert.match(job.id, /^[\w-]{43}$/);
   assert.equal((await fetch(`${base}/api/analyses`, { method: 'POST', headers, body })).status, 429);
-  complete(result);
+  complete({ extracted: result, rawResult: { contents: [] } });
   const read = await fetch(`${base}/api/analyses/${job.id}`);
   assert.equal(read.headers.get('cache-control'), 'no-store');
   assert.deepEqual((await read.json()).result, result);
@@ -107,7 +107,7 @@ test('keeps admission closed during read-only recovery, then returns late result
   assert.equal((await fetch(`${base}/api/config`).then(response => response.json())).uploads, 'recovering');
   assert.equal((await fetch(`${base}/api/analyses`, { method: 'POST', headers, body })).status, 503);
   assert.equal(analyses, 1);
-  resolve({ tables: [] });
+  resolve({ extracted: { tables: [] }, rawResult: { contents: [] } });
   assert.deepEqual(await fetch(`${base}/api/analyses/${created.id}`).then(response => response.json()), {
     status: 'succeeded', result: { tables: [] },
   });

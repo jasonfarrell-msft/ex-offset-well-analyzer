@@ -1,7 +1,7 @@
 # Drill report extraction
 
 Independent React application with a same-origin Express backend, for anonymous
-PDF extraction and human review. All application code lives here. The existing
+PDF extraction, human review, and explicit Fabric processing. All application code lives here. The existing
 `src/app` Drill Advisor application is unchanged.
 
 ## Local development
@@ -30,7 +30,10 @@ PUBLIC_ORIGIN=http://127.0.0.1:8080 ANALYSIS_ENABLED=true npm start
 No Azure credentials, tokens, keys, or document URLs are accepted from browsers.
 Local authentication uses **AzureCliCredential only**. App Service uses
 **ManagedIdentityCredential without a client ID**, selecting its system-assigned
-identity. There is no key, secret, browser-token, or credential-chain fallback.
+identity. Extraction has no key, secret, browser-token, or credential-chain fallback.
+Fabric uses a separate, explicitly configured cross-tenant service principal
+with `ClientSecretCredential`; its secret is supplied by Key Vault, never the
+browser. It does not replace the extraction managed identity.
 
 Keep private local inputs in this directory's ignored `local/` folder. Build
 outputs, caches, `artifacts/`, and root-level PDF, ZIP, and PEM files are ignored;
@@ -136,8 +139,9 @@ encryption returns `invalid_pdf` (400); worker heap exhaustion returns
 before an analyzer call; no automatic retry is made. Worker stdout/stderr are
 discarded rather than logging potential parser output.
 
-The app does not persist documents or extracted results, does not use browser
-storage, and sends `Cache-Control: no-store` for API responses. Server-side results
+The app does not persist original PDFs, does not use browser storage, and sends
+`Cache-Control: no-store` for API responses. Only an explicit successful Process
+request writes extracted JSON to Fabric; temporary server-side results
 expire after 15 minutes or are lost on restart; already displayed values remain
 in React memory until another report is chosen, the page reloads, or the tab
 closes. Server expiry/restart cannot erase an open browser's displayed values.
@@ -152,20 +156,172 @@ region does not establish analyzer/model data residency. Only upload documents
 you are authorized to share. Do not use this preview for sensitive or regulated
 documents without a separately approved data-handling review.
 
-The UI has three steps. Upload/analyze in Step 1; success automatically replaces
+The UI has four steps. Upload/analyze in Step 1; success automatically replaces
 the upload screen with **Review results** in Step 2 and moves focus to its heading
 at the top of the page. Object/array groups expand and collapse with native
 keyboard-accessible buttons; nested children are indented and retain their own
 confidence. Review places the original PDF on the left and the extracted field
 table on the right (stacked on smaller screens). **Looks good** advances to Step 3,
-which shows the field table alone and the green, disabled **Process** placeholder.
+which shows the field table alone and the green **Process** action.
 Back to review keeps the current result; choosing another report clears it from
 the UI.
 
 Uploads and extraction show an indeterminate, reduced-motion-aware busy indicator
 with real phase messaging, not estimated percentages. Duplicate submissions are
-blocked while work is in flight. Saving, Fabric integration, and other persistence
-remain **not implemented**.
+blocked while work is in flight. Process has its own accessible busy indicator
+and blocks navigation/duplicate submissions. Only confirmed success advances to
+**Part 4 / Complete**, with a button back to Step 1 that clears the document and
+result. Errors stay on Step 3; uncertain browser outcomes are not resubmitted.
+
+### Fabric processing configuration and endpoint
+
+The reviewed integration is deployed to the existing App Service, and all six
+Key Vault references resolve in live configuration. A live Fabric write has
+**not** been attempted. Obtain separate write approval before testing the live
+workflow.
+
+The backend requires these six environment variables. App Service must store
+**references**, not credential values:
+
+| Environment variable | Key Vault secret |
+| --- | --- |
+| `FABRIC_TENANT_ID` | `fabric-tenant-id` |
+| `FABRIC_CLIENT_ID` | `fabric-client-id` |
+| `FABRIC_CLIENT_SECRET` | `fabric-client-secret` |
+| `FABRIC_WORKSPACE_ID` | `fabric-workspace-id` |
+| `FABRIC_LAKEHOUSE_ID` | `fabric-lakehouse-id` |
+| `FABRIC_SERVICE_PRINCIPAL` | `fabric-service-principal` |
+
+Reference syntax, without a version, for example:
+
+```text
+@Microsoft.KeyVault(VaultName=<vault-name>;SecretName=fabric-client-secret)
+```
+
+App Service resolves references with its existing system-assigned identity and
+vault-scoped **Key Vault Secrets User** role. Local Node does not resolve that
+syntax: use `.env.example` as a schema and inject local values from a secure
+store or an ignored local environment file. Do not commit credentials or
+destination identifiers. Missing/invalid values or unresolved references disable
+processing without preventing PDF extraction. The existing `ANALYSIS_ENABLED`
+kill switch also gates processing. The service-principal display name is required
+metadata, not a second secret or an Entra object ID.
+
+`POST /api/process` accepts `{ "analysisId": "<opaque-job-capability>", "data":
+<complete-normalized-result> }`. It requires the exact application Origin and
+`X-Drill-Process: 1`, uncompressed JSON of at most 2 MiB, and a retained succeeded
+analysis with an identical result. The capability is kept only in the current
+tab; a forged payload, changed field, incomplete/running analysis, or expired
+result is rejected before Fabric access. This prevents an anonymous general-
+purpose write proxy; origin headers alone are not authentication.
+
+### Bronze JSON landing
+
+There are no SQL tables, SQL inserts, shredding notebooks or Delta writes.
+Each confirmed Process lands one JSON file at:
+
+```text
+/<workspaceId>/<lakehouseId>/Files/bronze/drill-report-extraction-<docId>.json
+```
+
+`docId` is a fresh server-generated UUID for the validated submission, not the
+opaque result capability or a browser-selected filename. Its matching `.pending`
+staging path is also inside `Files/bronze/`.
+
+The server constructs this authoritative envelope; the browser still submits
+only the capability and unchanged normalized UI result:
+
+```json
+{
+  "metadata": {
+    "docId": "<server UUID>",
+    "fileName": "<sanitized basename or null>",
+    "contentType": "application/pdf",
+    "fileSizeBytes": 12345,
+    "fileSha256": "<64 lowercase SHA-256 hex characters>",
+    "pageCount": 3,
+    "uploadedBy": "anonymous",
+    "analyzerId": "<configured analyzer>",
+    "apiVersion": "<configured Content Understanding API version>",
+    "analyzedAt": "<UTC ISO-8601 success time>",
+    "sentAt": "<UTC ISO-8601 process-invocation time>"
+  },
+  "extracted": { "tables": [], "truncated": false, "warnings": false },
+  "rawResult": { "contents": [] }
+}
+```
+
+`extracted` retains the full normalized view, including its truncation/warning
+indicators. `rawResult` is the complete, unmodified upstream CU **result object**,
+not the polling wrapper: typed field values, confidence, grounding, native
+`contents[].tables`, warning details and any other returned properties survive.
+It is retained privately with the analysis job and is not added to browser API
+responses. Display truncation never truncates the raw Bronze result. The entire
+UTF-8 serialized envelope, including metadata and both representations, must fit
+`PROCESS_MAX_BYTES` (2 MiB). Oversize envelopes are rejected before Fabric access,
+not silently trimmed or published incompletely; extraction/review remains usable.
+
+The verified upload bytes determine size and SHA-256; the PDF validator determines
+page count. Recovery of a late analysis preserves its original source metadata
+and timestamps success when recovered. Optional `X-Drill-File-Name` contains a
+URI-encoded browser filename (bounded to 180 UTF-16 code units before encoding).
+The server caps the header at 2,048 characters and the decoded value at 255,
+rejects invalid encoding/control characters, takes only the final slash/backslash
+basename, replaces characters outside ASCII letters/digits/space/`._-`, removes
+leading/trailing dots/spaces, and caps the stored name at 180 characters. Omitted
+or invalid names become null; names never select paths and are never logged.
+Filename is optional, client-reported descriptive metadata, not trusted identity.
+SHA-256 is lineage information, not an automatic duplicate-document rejection.
+Original PDF bytes are never included in the envelope or sent to Fabric.
+
+The OneLake client uses existing `@azure/identity` `ClientSecretCredential` and
+Node's HTTPS fetch; no new package is needed. It requests
+`https://storage.azure.com/.default` and writes only to the fixed OneLake DFS
+host with workspace/lakehouse GUIDs from server configuration. It first
+conditionally creates **Files/bronze/** using `PUT ?resource=directory` and
+`If-None-Match: *`. An existing-path response is accepted only for
+`409 PathAlreadyExists` or `412 ConditionNotMet`, followed by HEAD confirming
+`x-ms-resource-type: directory`. Conflicting files, unknown errors and missing
+type evidence fail closed. No folder is overwritten or silently assumed.
+The [DFS Path Create contract](https://learn.microsoft.com/en-us/rest/api/storageservices/datalakestoragegen2/path/create)
+separates directory/file creation and requires an existing parent for rename;
+OneLake's [documented folder-creation example](https://learn.microsoft.com/en-us/fabric/onelake/onelake-api-parity#examples)
+creates folders below Files explicitly. The implementation therefore does not
+rely on undocumented recursive parent creation by a file PUT.
+
+It exclusively creates the UUID-named `.pending` file under **Files/bronze/**,
+then appends UTF-8 bytes and flushes at the exact byte offset. Only after a
+confirmed complete flush does it atomically rename to a `.json` file, with
+destination overwrite forbidden. Complete requires the rename acknowledgement.
+It uses the latest GA Storage API version `2026-10-06`; live OneLake compatibility
+remains unverified until separately approved testing. It does not write
+Delta tables, create workspaces, transmit PDFs, follow redirects, or accept
+browser-selected paths. See the [OneLake API contract](https://learn.microsoft.com/en-us/fabric/onelake/onelake-access-api)
+and [API parity](https://learn.microsoft.com/en-us/fabric/onelake/onelake-api-parity).
+Fabric tenant settings must allow this service principal, and it must have write
+access to the selected workspace/lakehouse; configuring Key Vault does not grant
+Fabric permissions. The global OneLake endpoint does not guarantee processing
+residency in Central US.
+
+Success returns HTTP 201 `{ "status": "succeeded" }`; a confirmed duplicate for
+the same retained analysis returns 200 without rewriting. Limits: one processing
+request at a time, 10 attempts/minute, and independent reservations of 6/hour,
+20/day, 40/process (lower configured request limits apply). Request bodies have a
+10-second deadline; authentication and writes share a 40-second deadline.
+Non-idempotent writes are never automatically retried; unknown completion
+quarantines processing and requires operator reconciliation. Failures may leave
+an empty/partial `.pending` file, never intentionally publish partial `.json`.
+An uncertain rename can leave a fully written JSON file despite an error shown
+in the UI. Operators must distinguish `.pending` artifacts from published
+`.json` and reconcile before retrying. Private per-job write context retains
+the generated paths, byte length and last phase until job expiry/restart, but
+is never exposed through API results or logs. Logs contain only fixed codes.
+
+Processing/deduplication and quotas are in memory, not durable exactly-once
+delivery or a financial cap. Expiration/restart loses the analysis capability;
+later re-extraction is a different job and can create another file. Fabric data
+persists after this tab is cleared or the server restarts; retention, review and
+cleanup in Fabric are operator responsibilities.
 
 ### Original PDF and source outlines
 

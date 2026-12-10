@@ -113,12 +113,15 @@ export function App() {
   const [phase, setPhase] = useState('idle');
   const [error, setError] = useState('');
   const [analysis, setAnalysis] = useState(null);
+  const [processError, setProcessError] = useState('');
+  const [processUncertain, setProcessUncertain] = useState(false);
   const result = analysis?.result;
   const [step, setStep] = useState(1);
   const controller = useRef(null);
   const stepHeading = useRef(null);
   const previousStep = useRef(step);
   const busy = ['uploading', 'analyzing', 'recovering'].includes(phase);
+  const processing = phase === 'processing';
 
   useEffect(() => {
     if (previousStep.current !== step) {
@@ -165,7 +168,10 @@ export function App() {
     try {
       postStarted = true;
       const response = await fetch('/api/analyses', {
-        method: 'POST', headers: { 'Content-Type': 'application/pdf', 'X-Drill-Upload': '1' },
+        method: 'POST', headers: {
+          'Content-Type': 'application/pdf', 'X-Drill-Upload': '1',
+          'X-Drill-File-Name': encodeURIComponent(file.name.slice(0, 180).toWellFormed()),
+        },
         body: file, signal: AbortSignal.any([abort.signal, AbortSignal.timeout(30_000)]),
       });
       const job = await readResponse(response);
@@ -180,7 +186,7 @@ export function App() {
         if (state.status === 'recovering') setPhase('recovering');
         if (state.status === 'succeeded') {
           if (controller.current !== abort || abort.signal.aborted) return;
-          setAnalysis({ result: state.result, file: submittedFile });
+          setAnalysis({ id: job.id, result: state.result, file: submittedFile });
           setPhase('succeeded');
           setStep(2);
           return;
@@ -206,13 +212,56 @@ export function App() {
     setFile(null);
     setError('');
     setPhase('idle');
+    setProcessError('');
+    setProcessUncertain(false);
     setStep(1);
+  }
+
+  async function processReport() {
+    if (!analysis?.id || !config?.processingEnabled || controller.current || processing || processUncertain) return;
+    const abort = new AbortController();
+    controller.current = abort;
+    setPhase('processing');
+    setProcessError('');
+    try {
+      const response = await fetch('/api/process', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Drill-Process': '1' },
+        body: JSON.stringify({ analysisId: analysis.id, data: analysis.result }),
+        signal: AbortSignal.any([abort.signal, AbortSignal.timeout(65_000)]),
+      });
+      let completed;
+      try { completed = await response.json(); }
+      catch {
+        setProcessUncertain(true);
+        throw new Error('The processing response could not be read. Processing may have completed. Do not resubmit; contact the operator.');
+      }
+      if (!response.ok) throw new Error(completed.error?.message ?? 'Processing could not be confirmed. Contact the operator.');
+      if (completed.status !== 'succeeded') {
+        setProcessUncertain(true);
+        throw new Error('The server did not confirm processing. Do not resubmit; contact the operator.');
+      }
+      if (abort.signal.aborted || controller.current !== abort) return;
+      setPhase('complete');
+      setStep(4);
+    } catch (error) {
+      if (!abort.signal.aborted) {
+        const uncertain = error instanceof TypeError || error.name === 'TimeoutError';
+        if (uncertain) setProcessUncertain(true);
+        setProcessError(uncertain
+          ? 'The connection was interrupted. Processing may have completed. Do not resubmit this report; contact the operator.'
+          : error.message);
+        setPhase('process-failed');
+      }
+    } finally {
+      if (controller.current === abort) controller.current = null;
+    }
   }
 
   return <main className={step === 2 ? 'review-workspace' : undefined}>
     <header className="masthead"><span className="brand-mark" aria-hidden="true">DR</span><span>WELL HISTORY <span className="brand-divider">/</span> DOCUMENT WORKSPACE</span><span className="demo-badge">PREVIEW</span></header>
     <ol className="steps" aria-label="Report steps">
-      {['Upload & extract', 'Review results', 'Process'].map((label, index) => <li key={label}
+      {['Upload & extract', 'Review results', 'Process', 'Complete'].map((label, index) => <li key={label}
         aria-current={step === index + 1 ? 'step' : undefined} className={step > index + 1 ? 'completed' : undefined}>
         <span className="step-number" aria-hidden="true">{String(index + 1).padStart(2, '0')}</span><span>{label}</span>
       </li>)}
@@ -226,7 +275,7 @@ export function App() {
         <label className="file-label" htmlFor="report">Report PDF</label>
         <input id="report" type="file" accept=".pdf,application/pdf" disabled={busy || !config?.enabled}
           onChange={event => { setFile(event.target.files?.[0] ?? null); setError(''); setAnalysis(null); setPhase('idle'); }} />
-        <p className="privacy">Only upload documents you are authorized to share with Azure Content Understanding. This app does not persist documents or results. Microsoft may retain processing data for up to 24 hours; processing can be global. Server-side results expire after 15 minutes or a restart. Already displayed values remain in this tab until you choose another report, reload, or close it.</p>
+        <p className="privacy">Only upload documents you are authorized to share with Azure Content Understanding and the configured Fabric destination. Original PDFs are not saved by this app. The complete analyzer result, extracted values, and source-file metadata are sent to Fabric only when you choose Process. Microsoft may retain processing data for up to 24 hours; processing can be global. Temporary server-side results expire after 15 minutes or a restart. Already displayed values remain in this tab until you choose another report, reload, or close it.</p>
         <button className="extract" type="submit" disabled={!file || !config?.enabled || busy}>
           {phase === 'uploading' ? 'Uploading PDF...' : busy ? 'Extracting report...' : 'Extract report'}
         </button>
@@ -272,13 +321,32 @@ export function App() {
         <p>{result.tables.reduce((total, table) => total + table.rows.length, 0)} extracted rows ready for the next step.</p>
       </div>
       <Results result={result} />
-      <div className="process-area"><button className="process" disabled aria-describedby="process-help">Process</button>
-        <p id="process-help">Coming soon. Processing and saving are not available; the future persistence destination has not been selected. No data will be saved.</p>
+      <div className="process-area" aria-busy={processing}>
+        <button className="process" disabled={!config?.processingEnabled || processing || processUncertain}
+          onClick={processReport} aria-describedby="process-help">{processing ? 'Processing...' : 'Process'}</button>
+        <p id="process-help">{config?.processingEnabled
+          ? 'Save the complete analyzer result, extracted values, and source-file metadata as JSON in the Fabric Lakehouse Files/bronze/ folder. The original PDF is not sent. Process within 15 minutes of extraction.'
+          : 'Fabric processing is not configured or is temporarily unavailable. No data has been sent to Fabric.'}</p>
+        {processing && <div className="busy-panel" role="status" aria-live="polite">
+          <div className="busy-heading"><span className="busy-spinner" aria-hidden="true" />
+            <div><strong>Processing your report</strong><p>Sending the extracted data to Fabric. Keep this page open; do not submit again.</p></div>
+          </div>
+          <div className="busy-track" aria-hidden="true"><span /></div>
+        </div>}
+        {processError && <div className="error" role="alert">{processError}</div>}
       </div>
       <div className="step-actions">
-        <button className="secondary" onClick={() => setStep(2)}>Back to review</button>
-        <button className="secondary" onClick={startAnother}>Choose another report</button>
+        <button className="secondary" disabled={processing} onClick={() => setStep(2)}>Back to review</button>
+        <button className="secondary" disabled={processing} onClick={startAnother}>Choose another report</button>
       </div>
+    </section>}
+    {step === 4 && <section className="review-card" aria-labelledby="complete-heading">
+      <span className="eyebrow">PART 4 / COMPLETE</span>
+      <h1 className="step-title" id="complete-heading" ref={stepHeading} tabIndex={-1}>Complete</h1>
+      <div className="review-complete" role="status"><strong>Report processed successfully</strong>
+        <p>The extracted data and source-file metadata were saved as JSON in the Fabric Lakehouse Files/bronze/ folder. The original PDF was not saved.</p>
+      </div>
+      <div className="step-actions"><button className="extract" onClick={startAnother}>Process another document</button></div>
     </section>}
     <footer>Anonymous demonstration. Shared usage limits apply and reset on service restart; they are not a spending cap. Extraction is for review, not operational drilling decisions.</footer>
   </main>;

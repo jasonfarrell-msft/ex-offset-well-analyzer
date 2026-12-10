@@ -57,7 +57,7 @@ async function syntheticReport({ rotated = false } = {}) {
   };
 }
 
-async function beginReview(page, fixture) {
+async function beginReview(page, fixture, { processingEnabled = false } = {}) {
   const errors = [];
   const externalRequests = [];
   const requests = [];
@@ -70,8 +70,12 @@ async function beginReview(page, fixture) {
   });
   await page.route('**/api/**', route => {
     const request = route.request();
-    if (request.url().endsWith('/api/config')) return route.fulfill({ json: { enabled: true, maxBytes: 2 * 1024 * 1024, maxPages: 10 } });
-    if (request.method() === 'POST') return route.fulfill({ status: 202, json: { id: 'synthetic-job', status: 'running' } });
+    if (request.url().endsWith('/api/config')) return route.fulfill({ json: { enabled: true, processingEnabled, maxBytes: 2 * 1024 * 1024, maxPages: 10 } });
+    if (request.method() === 'POST') {
+      expect(request.headers()['x-drill-file-name']).toBe('synthetic-review.pdf');
+      expect(request.postDataBuffer()).toEqual(fixture.bytes);
+      return route.fulfill({ status: 202, json: { id: 'synthetic-job', status: 'running' } });
+    }
     return route.fulfill({ json: { status: 'succeeded', result: fixture.result } });
   });
   await page.goto('/');
@@ -175,4 +179,57 @@ test('native rotation is visible but ambiguous grounding is explicitly unavailab
   await expect(page.getByRole('img', { name: /Original PDF page 1/ })).toBeVisible();
   await expect(page.locator('polygon')).toHaveCount(0);
   await expect(page.getByText(/cannot be mapped reliably/)).toBeVisible();
+});
+
+test('processing shows busy feedback, submits all values once and completes with a clean restart', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const fixture = await syntheticReport();
+  await beginReview(page, fixture, { processingEnabled: true });
+  let release;
+  const pending = new Promise(resolve => { release = resolve; });
+  let submissions = 0;
+  let payload;
+  await page.route('**/api/process', async route => {
+    submissions += 1;
+    expect(route.request().headers()['x-drill-process']).toBe('1');
+    payload = route.request().postDataJSON();
+    await pending;
+    await route.fulfill({ status: 201, json: { status: 'succeeded' } });
+  });
+  await page.getByRole('button', { name: 'Looks good' }).click();
+  await page.getByRole('button', { name: 'Process', exact: true }).click();
+  await expect(page.getByRole('status')).toContainText('Sending the extracted data to Fabric');
+  await expect(page.getByRole('button', { name: 'Processing...' })).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Back to review' })).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Choose another report' })).toBeDisabled();
+  expect(payload).toEqual({ analysisId: 'synthetic-job', data: fixture.result });
+  expect(submissions).toBe(1);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+  await screenshot(page, 'fabric-processing-mobile.png');
+  release();
+  await expect(page.getByRole('heading', { name: 'Complete', exact: true })).toBeFocused();
+  await expect(page.getByRole('status')).toContainText('Report processed successfully');
+  await expect(page.locator('.steps li')).toHaveCount(4);
+  await screenshot(page, 'fabric-complete-mobile.png');
+  await page.getByRole('button', { name: 'Process another document' }).click();
+  await expect(page.getByRole('heading', { name: 'Choose a drill report' })).toBeFocused();
+  await expect(page.getByLabel('Report PDF')).toHaveValue('');
+  await expect(page.getByRole('button', { name: 'Extract report' })).toBeDisabled();
+  expect(submissions).toBe(1);
+});
+
+test('processing errors keep the reviewed data on Step 3 without claiming completion or retrying', async ({ page }) => {
+  await beginReview(page, await syntheticReport(), { processingEnabled: true });
+  let submissions = 0;
+  await page.route('**/api/process', async route => {
+    submissions += 1;
+    await route.fulfill({ status: 503, json: { error: { code: 'fabric_unavailable', message: 'Fabric is not configured.' } } });
+  });
+  await page.getByRole('button', { name: 'Looks good' }).click();
+  await page.getByRole('button', { name: 'Process', exact: true }).click();
+  await expect(page.getByRole('alert')).toHaveText('Fabric is not configured.');
+  await expect(page.getByRole('heading', { name: 'Process report' })).toBeVisible();
+  await expect(page.getByText('Synthetic Verification Well 001', { exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Complete', exact: true })).toHaveCount(0);
+  expect(submissions).toBe(1);
 });

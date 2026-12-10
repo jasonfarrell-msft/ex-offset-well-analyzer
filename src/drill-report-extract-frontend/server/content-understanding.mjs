@@ -144,7 +144,10 @@ export class ContentUnderstanding {
         const status = String(body.status).toLowerCase();
         if (status === 'succeeded') {
           resolved = true;
-          return extractTables(body.result);
+          if (!body.result || typeof body.result !== 'object' || Array.isArray(body.result)) {
+            throw new AppError(502, 'invalid_response', 'The analyzer returned an invalid result.');
+          }
+          return { extracted: extractTables(body.result), rawResult: body.result };
         }
         if (status === 'failed' || status === 'canceled') {
           resolved = true;
