@@ -42,7 +42,7 @@ export function DocumentViewer({ file, regions, selection }) {
         loader.current = task;
         const pdf = await task.promise;
         if (!active) return;
-        if (pdf.numPages < 1 || pdf.numPages > 10) throw new Error('Unsupported page count.');
+        if (pdf.numPages < 1 || pdf.numPages > 62) throw new Error('Unsupported page count.');
         setDocument(pdf);
         clearTimeout(timer);
       } catch {

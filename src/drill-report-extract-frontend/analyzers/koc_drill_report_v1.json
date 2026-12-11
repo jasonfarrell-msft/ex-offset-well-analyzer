@@ -1,0 +1,732 @@
+{
+  "baseAnalyzerId": "prebuilt-document",
+  "description": "Extracts structured drilling, casing, bit run, operational distribution, directional survey, BHA, drilling fluid, loss, downtime, and BOP test data from Kuwait Oil Company (KOC) Daily Drilling Reports while excluding personal names, crew/telephone info, safety/cost totals, mud sack usage lists, SCR data, next location, and footer print timestamps.",
+  "tags": {
+    "requestedName": "koc-drill-report-v1"
+  },
+  "processingLocation": "geography",
+  "models": {
+    "completion": "gpt-6-astra",
+    "embedding": "text-embedding-3-large"
+  },
+  "config": {
+    "tableFormat": "html",
+    "enableOcr": true,
+    "enableLayout": true,
+    "returnDetails": true,
+    "estimateFieldSourceAndConfidence": true,
+    "enableSegment": false,
+    "enableFormula": false,
+    "enableFigureDescription": false,
+    "enableFigureAnalysis": false
+  },
+  "fieldSchema": {
+    "name": "KocDailyDrillingReport",
+    "description": "KOC-native flat depth-2 schema for Kuwait Oil Company Daily Drilling Reports.",
+    "fields": {
+      "well_id": {
+        "type": "string",
+        "method": "extract",
+        "estimateSourceAndConfidence": true,
+        "description": "Primary identifier of the current well from the report header well field (commonly labeled WELL or WELL NO.). Extract the current well identifier verbatim, preserving hyphens, slashes, and leading zeroes; take only the current well identifier and ignore NEXT LOCATION and Alt. Name."
+      },
+      "alt_well_name": {
+        "type": "string",
+        "method": "extract",
+        "estimateSourceAndConfidence": true,
+        "description": "Alternate well name printed in the report header (commonly labeled Alt. Name or Alternate Name). Preserve the printed text verbatim; leave absent if blank."
+      },
+      "area": {
+        "type": "string",
+        "method": "extract",
+        "estimateSourceAndConfidence": true,
+        "description": "Field or operating area name printed in the report header (labeled AREA or FIELD). Leave absent if blank."
+      },
+      "gathering_center": {
+        "type": "string",
+        "method": "extract",
+        "estimateSourceAndConfidence": true,
+        "description": "Gathering center identifier printed in the report header (commonly labeled G.C., GC, or GATHERING CENTER). Preserve exact code and leading zeroes; leave absent if blank."
+      },
+      "rig_name": {
+        "type": "string",
+        "method": "extract",
+        "estimateSourceAndConfidence": true,
+        "description": "Drilling rig name or number from the report header (labeled RIG or RIG NO.). Preserve exact alphanumeric text."
+      },
+      "report_date": {
+        "type": "date",
+        "method": "extract",
+        "estimateSourceAndConfidence": true,
+        "description": "Report date from the top header DATE block, where KOC prints split DD | MO | YR cells in day-month-year order. Interpret DD as day, MO as month, and YR as year, normalized to YYYY-MM-DD. Select only the header report date and ignore SPUD DATE, RIG RELEASE, Report Version, and footer M/D/YYYY print timestamps."
+      },
+      "period_end_time": {
+        "type": "time",
+        "method": "extract",
+        "estimateSourceAndConfidence": true,
+        "description": "Reporting period end time printed in the report header (commonly near report date or 24-hr ending time, such as 06:00 or 24:00/00:00). Normalize to hh:mm:ss; leave absent if not printed."
+      },
+      "day_number": {
+        "type": "string",
+        "method": "extract",
+        "estimateSourceAndConfidence": true,
+        "description": "Operational day number from the report header (commonly labeled DAY or DAY NO.). Preserve the printed value verbatim including any suffix or leading zeroes."
+      },
+      "estimated_days": {
+        "type": "number",
+        "method": "extract",
+        "estimateSourceAndConfidence": true,
+        "description": "Planned or estimated total drilling days printed in the report header (commonly labeled EST. DAYS or ESTIMATED DAYS). Extract the numeric value as printed; leave absent if blank."
+      },
+      "spud_date": {
+        "type": "date",
+        "method": "extract",
+        "estimateSourceAndConfidence": true,
+        "description": "Well spud date printed in the header SPUD DATE field, written in day-month-year (DMY) order on KOC reports. Normalize to YYYY-MM-DD; leave absent if blank."
+      },
+      "spud_time": {
+        "type": "time",
+        "method": "extract",
+        "estimateSourceAndConfidence": true,
+        "description": "Well spud time printed alongside SPUD DATE in the report header. Normalize to hh:mm:ss; leave absent if not printed."
+      },
+      "rig_release_text": {
+        "type": "string",
+        "method": "extract",
+        "estimateSourceAndConfidence": true,
+        "description": "Verbatim text or date/time value printed in the header RIG RELEASE field. Leave absent if blank."
+      },
+      "present_activity": {
+        "type": "string",
+        "method": "extract",
+        "estimateSourceAndConfidence": true,
+        "description": "Current rig activity summary printed in the header PRESENT ACTIVITY or PRESENT OPERATION box. Extract the printed text verbatim; leave absent if blank."
+      },
+      "planned_td": {
+        "type": "number",
+        "method": "extract",
+        "estimateSourceAndConfidence": true,
+        "description": "Planned total depth printed in the well target/header block (commonly labeled PLANNED TD, PROG. TD, or PTD). Extract the numeric depth without converting units; leave absent if blank."
+      },
+      "target_formation": {
+        "type": "string",
+        "method": "extract",
+        "estimateSourceAndConfidence": true,
+        "description": "Objective or target geological formation printed in the well target block (commonly labeled TARGET FM, OBJECTIVE, or TARGET FORMATION). Leave absent if blank."
+      },
+      "current_formation": {
+        "type": "string",
+        "method": "extract",
+        "estimateSourceAndConfidence": true,
+        "description": "Current geological formation at the bit or current depth (commonly labeled PRESENT FM, CURRENT FM, or FORMATION). Leave absent if blank."
+      },
+      "current_formation_top": {
+        "type": "number",
+        "method": "extract",
+        "estimateSourceAndConfidence": true,
+        "description": "Measured depth of the top of the current formation (commonly labeled FM TOP or FORMATION TOP). Extract the printed numeric value without unit conversion; leave absent if blank."
+      },
+      "depth_0600": {
+        "type": "number",
+        "method": "extract",
+        "estimateSourceAndConfidence": true,
+        "description": "Well measured depth at 06:00 hours from the daily depth summary (commonly labeled 06:00 DEPTH, DEPTH @ 06:00, or 0600 HRS DEPTH). Extract the printed number; leave absent if blank."
+      },
+      "td_today": {
+        "type": "number",
+        "method": "extract",
+        "estimateSourceAndConfidence": true,
+        "description": "Today's total measured depth from the daily depth summary (commonly labeled TODAY'S TD, PRESENT DEPTH, or MD). Extract the printed number; leave absent if blank."
+      },
+      "td_yesterday": {
+        "type": "number",
+        "method": "extract",
+        "estimateSourceAndConfidence": true,
+        "description": "Yesterday's total measured depth from the daily depth summary (commonly labeled YESTERDAY'S TD or PREV. DEPTH). Extract only when a number is explicitly printed; leave absent when blank."
+      },
+      "pb_tmd": {
+        "type": "number",
+        "method": "extract",
+        "estimateSourceAndConfidence": true,
+        "description": "Plugged-back total measured depth from the daily depth summary (commonly labeled PBTD, PB TMD, or P.B.T.M.D.). Extract the printed number; leave absent if blank."
+      },
+      "footage_24_hrs": {
+        "type": "number",
+        "method": "extract",
+        "estimateSourceAndConfidence": true,
+        "description": "24-hour drilling footage or progress from the daily depth summary (commonly labeled 24 HRS FTG, FOOTAGE, or PROGRESS). Preserve any explicit negative sign as printed; select only the daily summary value and ignore bit-run cumulative FTG."
+      },
+      "avg_rop": {
+        "type": "number",
+        "method": "extract",
+        "estimateSourceAndConfidence": true,
+        "description": "Daily average rate of penetration from the daily summary (commonly labeled AVG ROP, ROP, or FT/HR in the daily depth/hours block). Preserve any explicit negative sign as printed; select only the daily summary value and ignore bit-run FPH."
+      },
+      "depth_unit": {
+        "type": "string",
+        "method": "extract",
+        "estimateSourceAndConfidence": true,
+        "description": "Explicitly printed depth unit label associated with the daily depth fields (such as ft, m, ftMD, or mMD). Extract verbatim from the depth section label or header; leave absent if no depth unit is explicitly printed.",
+        "examples": [
+          "ft",
+          "m",
+          "ftMD",
+          "mMD"
+        ]
+      },
+      "reported_drilling_hours": {
+        "type": "number",
+        "method": "extract",
+        "estimateSourceAndConfidence": true,
+        "description": "Daily drilling hours from the daily summary block labeled HRS DRILL or DRILLING HRS. Extract explicit 0 when 0 or 0.0 is printed; leave absent only when blank. Select only the daily summary value and ignore bit-run HOURS."
+      },
+      "hours_trips": {
+        "type": "number",
+        "method": "extract",
+        "estimateSourceAndConfidence": true,
+        "description": "Daily tripping hours from the daily hours summary block (commonly labeled HRS TRIPS or TRIPS). Extract explicit 0 when printed; leave absent if blank."
+      },
+      "hours_other": {
+        "type": "number",
+        "method": "extract",
+        "estimateSourceAndConfidence": true,
+        "description": "Daily non-drilling and non-tripping hours from the daily hours summary block (commonly labeled HRS OTHER or OTHER). Extract explicit 0 when printed; leave absent if blank."
+      },
+      "planned_next_casing_size": {
+        "type": "string",
+        "method": "extract",
+        "estimateSourceAndConfidence": true,
+        "description": "Planned next casing nominal size from the NEXT CSG row or field. Preserve printed fractions, decimals, and symbols verbatim; leave absent if blank."
+      },
+      "planned_next_casing_depth": {
+        "type": "number",
+        "method": "extract",
+        "estimateSourceAndConfidence": true,
+        "description": "Planned setting depth for the next casing string from the NEXT CSG row or field. Extract the printed numeric depth without unit conversion; leave absent if blank."
+      },
+      "installed_casings": {
+        "type": "array",
+        "description": "List of already installed casing or liner strings from LAST CSG rows only. Emit one object per LAST CSG row; strictly exclude NEXT CSG rows.",
+        "items": {
+          "type": "object",
+          "properties": {
+            "size": {
+              "type": "string",
+              "method": "extract",
+              "estimateSourceAndConfidence": true,
+              "description": "Nominal outside diameter of this installed casing string from its LAST CSG row, preserving fractions or decimals verbatim (for example 13 3/8 or 9.625)."
+            },
+            "size_unit": {
+              "type": "string",
+              "method": "extract",
+              "estimateSourceAndConfidence": true,
+              "description": "Explicitly printed unit for this installed casing size (such as in, \", or mm) from the same LAST CSG row or column header; leave absent if not printed."
+            },
+            "setting_depth": {
+              "type": "number",
+              "method": "extract",
+              "estimateSourceAndConfidence": true,
+              "description": "Installed shoe or setting measured depth for this LAST CSG row as printed, without unit conversion."
+            },
+            "depth_unit": {
+              "type": "string",
+              "method": "extract",
+              "estimateSourceAndConfidence": true,
+              "description": "Explicitly printed depth unit for this LAST CSG setting depth (such as ft or m) from the row or section header; leave absent if not printed."
+            }
+          }
+        }
+      },
+      "bit_runs": {
+        "type": "array",
+        "description": "List of bit runs from the BIT RECORD / BIT DATA table. Each object pairs Row 1 (bit identity, depths, cumulative footage/hours/ROP) with its matching Row 2 (operating parameters and IADC dull grade) for the same bit run.",
+        "items": {
+          "type": "object",
+          "properties": {
+            "bit_number": {
+              "type": "string",
+              "method": "extract",
+              "estimateSourceAndConfidence": true,
+              "description": "Bit run identifier from Row 1 (commonly labeled BIT NO. or NO.), preserving suffixes such as RR or letters verbatim."
+            },
+            "size": {
+              "type": "string",
+              "method": "extract",
+              "estimateSourceAndConfidence": true,
+              "description": "Bit diameter from Row 1 (labeled SIZE), preserving fractions, decimals, and symbols verbatim (for example 8 1/2 or 12.25)."
+            },
+            "manufacturer": {
+              "type": "string",
+              "method": "extract",
+              "estimateSourceAndConfidence": true,
+              "description": "Bit manufacturer or make from Row 1 (commonly labeled MAKE or MFG)."
+            },
+            "model": {
+              "type": "string",
+              "method": "extract",
+              "estimateSourceAndConfidence": true,
+              "description": "Bit type or model code from Row 1 (commonly labeled TYPE or MODEL)."
+            },
+            "serial_number": {
+              "type": "string",
+              "method": "extract",
+              "estimateSourceAndConfidence": true,
+              "description": "Bit serial number from Row 1 (commonly labeled SERIAL NO. or S/N), preserving leading zeroes and punctuation."
+            },
+            "jet_size": {
+              "type": "string",
+              "method": "extract",
+              "estimateSourceAndConfidence": true,
+              "description": "Bit nozzle or jet configuration from Row 1 (commonly labeled JETS or JET SIZE), preserving slash, x, or comma notation verbatim."
+            },
+            "depth_in": {
+              "type": "number",
+              "method": "extract",
+              "estimateSourceAndConfidence": true,
+              "description": "Measured depth in for this bit run from Row 1 (labeled DEPTH IN or IN)."
+            },
+            "depth_out": {
+              "type": "number",
+              "method": "extract",
+              "estimateSourceAndConfidence": true,
+              "description": "Numeric measured depth out for this bit run from Row 1 (labeled DEPTH OUT or OUT). Leave absent when the cell prints INC, IN HOLE, or is blank."
+            },
+            "run_status": {
+              "type": "string",
+              "method": "classify",
+              "estimateSourceAndConfidence": true,
+              "description": "Status of this bit run based on Row 1 DEPTH OUT and dull grade evidence.",
+              "enum": [
+                "in_hole",
+                "pulled",
+                "unknown"
+              ],
+              "enumDescriptions": {
+                "in_hole": "Bit is still in the hole, indicated by INC or IN HOLE in DEPTH OUT or active run status without a pulled depth out.",
+                "pulled": "Bit has been pulled from the hole, indicated by a numeric DEPTH OUT or a completed pull/dull-grade entry.",
+                "unknown": "Insufficient evidence in this bit-run entry to determine whether the bit is in hole or pulled."
+              }
+            },
+            "cumulative_footage": {
+              "type": "number",
+              "method": "extract",
+              "estimateSourceAndConfidence": true,
+              "description": "Cumulative footage drilled by this bit run from Row 1 (commonly labeled FTG or FOOTAGE)."
+            },
+            "cumulative_hours": {
+              "type": "number",
+              "method": "extract",
+              "estimateSourceAndConfidence": true,
+              "description": "Cumulative drilling hours for this bit run from Row 1 (commonly labeled HRS or HOURS)."
+            },
+            "cumulative_rop": {
+              "type": "number",
+              "method": "extract",
+              "estimateSourceAndConfidence": true,
+              "description": "Cumulative average rate of penetration for this bit run from Row 1 (commonly labeled FPH or ROP)."
+            },
+            "rpm": {
+              "type": "string",
+              "method": "extract",
+              "estimateSourceAndConfidence": true,
+              "description": "Rotary speed from Row 2 of this bit run (labeled RPM). Preserve ranges, motor/surface pairs, and slashes verbatim."
+            },
+            "wob": {
+              "type": "string",
+              "method": "extract",
+              "estimateSourceAndConfidence": true,
+              "description": "Weight on bit from Row 2 of this bit run (labeled WOB). Preserve ranges, pairs, and slashes verbatim."
+            },
+            "torque": {
+              "type": "string",
+              "method": "extract",
+              "estimateSourceAndConfidence": true,
+              "description": "Rotary torque from Row 2 of this bit run (labeled TORQUE or TRQ). Preserve ranges, pairs, and slashes verbatim."
+            },
+            "standpipe_pressure_psi": {
+              "type": "string",
+              "method": "extract",
+              "estimateSourceAndConfidence": true,
+              "description": "Standpipe or pump pressure from Row 2 of this bit run (commonly labeled SPP, PRESS, or PSI). Preserve ranges, pairs, and slashes verbatim."
+            },
+            "spm": {
+              "type": "string",
+              "method": "extract",
+              "estimateSourceAndConfidence": true,
+              "description": "Pump strokes per minute from Row 2 of this bit run (labeled SPM). Preserve multi-pump pairs, ranges, and slashes verbatim."
+            },
+            "flow_rate_gpm": {
+              "type": "string",
+              "method": "extract",
+              "estimateSourceAndConfidence": true,
+              "description": "Mud pump flow rate from Row 2 of this bit run (commonly labeled GPM or FLOW RATE). Preserve ranges, pairs, and slashes verbatim."
+            },
+            "nozzle_velocity": {
+              "type": "string",
+              "method": "extract",
+              "estimateSourceAndConfidence": true,
+              "description": "Bit nozzle velocity from Row 2 of this bit run (commonly labeled NV, NOZZLE VEL, or JET VEL). Preserve printed value, ranges, or slashes verbatim."
+            },
+            "annular_velocity": {
+              "type": "string",
+              "method": "extract",
+              "estimateSourceAndConfidence": true,
+              "description": "Annular velocity from Row 2 of this bit run (commonly labeled AV or ANN. VEL). Preserve printed pipe/collar pairs, ranges, or slashes verbatim."
+            },
+            "iadc_dull_grade": {
+              "type": "string",
+              "method": "extract",
+              "estimateSourceAndConfidence": true,
+              "description": "Complete IADC dull grading code from Row 2 of this bit run (commonly labeled DULL GRADE or I-O-D-L-B-G-O-R) captured as a single string preserving delimiters and order; leave absent if blank."
+            }
+          }
+        }
+      },
+      "operations": {
+        "type": "array",
+        "description": "Chronological list of entries from the OPERATIONAL DISTRIBUTION section only, read in strict order: Page 1 left column top-to-bottom, then Page 1 right column top-to-bottom, then Page 2 operational distribution overflow. Strictly exclude any embedded REMARKS: lines or survey tables.",
+        "items": {
+          "type": "object",
+          "properties": {
+            "hours": {
+              "type": "number",
+              "method": "extract",
+              "estimateSourceAndConfidence": true,
+              "description": "Duration in hours printed for this OPERATIONAL DISTRIBUTION row (commonly labeled HRS or DURATION)."
+            },
+            "productive_flag": {
+              "type": "string",
+              "method": "classify",
+              "estimateSourceAndConfidence": true,
+              "description": "Productive or non-productive code printed for this OPERATIONAL DISTRIBUTION row (commonly in the P/NP column).",
+              "enum": [
+                "P",
+                "NP",
+                "unknown"
+              ],
+              "enumDescriptions": {
+                "P": "Row is explicitly marked P for productive time.",
+                "NP": "Row is explicitly marked NP for non-productive time.",
+                "unknown": "P/NP code is blank, illegible, or ambiguous for this row."
+              }
+            },
+            "description": {
+              "type": "string",
+              "method": "extract",
+              "estimateSourceAndConfidence": true,
+              "description": "Complete operational description text for this OPERATIONAL DISTRIBUTION entry, joining wrapped continuation lines belonging to the same row while excluding embedded REMARKS: text."
+            },
+            "activity_kind": {
+              "type": "string",
+              "method": "classify",
+              "estimateSourceAndConfidence": true,
+              "description": "Operational activity classification for eligibility gating based strictly on this operation row's description.",
+              "enum": [
+                "new_formation_drilling",
+                "rig_move",
+                "other",
+                "unknown"
+              ],
+              "enumDescriptions": {
+                "new_formation_drilling": "Active rotary, sliding, or coring drilling of new rock formation advancing measured depth (excludes reaming, washing, wiper trips, and drilling out cement or shoe track).",
+                "rig_move": "Rigging down, moving, skidding, or rigging up the drilling rig between locations or slots.",
+                "other": "Clearly described operation other than new formation drilling or rig move (such as tripping, circulating, casing, cementing, logging, BOP testing, reaming, washing, or drilling cement).",
+                "unknown": "Insufficient or unreadable operation text to determine the activity kind."
+              }
+            },
+            "new_hole_from_md": {
+              "type": "number",
+              "method": "extract",
+              "estimateSourceAndConfidence": true,
+              "description": "Starting measured depth explicitly stated in this operation description for new formation drilling (for example the X value in 'drilled from X to Y'). Leave absent unless this row describes drilling new formation with an explicit starting depth."
+            },
+            "new_hole_to_md": {
+              "type": "number",
+              "method": "extract",
+              "estimateSourceAndConfidence": true,
+              "description": "Ending measured depth explicitly stated in this operation description for new formation drilling (for example the Y value in 'drilled from X to Y'). Leave absent unless this row describes drilling new formation with an explicit ending depth."
+            },
+            "new_hole_unit": {
+              "type": "string",
+              "method": "extract",
+              "estimateSourceAndConfidence": true,
+              "description": "Explicit depth unit printed next to the new-hole interval in this operation description (such as ft or m). Leave absent if no unit is printed in the interval text or if this row is not new formation drilling."
+            }
+          }
+        }
+      },
+      "surveys": {
+        "type": "array",
+        "description": "Directional survey stations. Extract first from the REMARKS: survey table (columns DEPTH | TVD | INCL | AZM | D/L, including Page 2 overflow). Fall back to the WELL DATA D/E/V survey block only when no REMARKS: survey table exists in the report. Emit each distinct measured_depth station once without duplicates.",
+        "items": {
+          "type": "object",
+          "properties": {
+            "measured_depth": {
+              "type": "number",
+              "method": "extract",
+              "estimateSourceAndConfidence": true,
+              "description": "Survey station measured depth (labeled DEPTH or MD)."
+            },
+            "tvd": {
+              "type": "number",
+              "method": "extract",
+              "estimateSourceAndConfidence": true,
+              "description": "True vertical depth for this survey station (labeled TVD); leave absent if blank."
+            },
+            "inclination_deg": {
+              "type": "number",
+              "method": "extract",
+              "estimateSourceAndConfidence": true,
+              "description": "Hole inclination angle in degrees for this survey station (labeled INCL or INC)."
+            },
+            "azimuth_deg": {
+              "type": "number",
+              "method": "extract",
+              "estimateSourceAndConfidence": true,
+              "description": "Hole azimuth angle in degrees for this survey station (labeled AZM or AZIM); leave absent if blank."
+            },
+            "dls": {
+              "type": "number",
+              "method": "extract",
+              "estimateSourceAndConfidence": true,
+              "description": "Dogleg severity for this survey station (labeled D/L or DLS); leave absent if blank."
+            },
+            "station_type": {
+              "type": "string",
+              "method": "classify",
+              "estimateSourceAndConfidence": true,
+              "description": "Whether this survey station is a measured survey reading or a projected station (such as Bit Projection / Proj).",
+              "enum": [
+                "measured",
+                "projected",
+                "unknown"
+              ],
+              "enumDescriptions": {
+                "measured": "Actual directional survey station measurement without a projected/extrapolated label.",
+                "projected": "Station explicitly labeled as projected, proj, bit projection, or extrapolated to TD/bit.",
+                "unknown": "Insufficient evidence to determine whether the station is measured or projected."
+              }
+            },
+            "source_section": {
+              "type": "string",
+              "method": "classify",
+              "estimateSourceAndConfidence": true,
+              "description": "Report section from which this survey station row was extracted.",
+              "enum": [
+                "remarks_table",
+                "well_data_dev",
+                "unknown"
+              ],
+              "enumDescriptions": {
+                "remarks_table": "Extracted from the REMARKS: survey table (DEPTH | TVD | INCL | AZM | D/L) on Page 1 or Page 2 overflow.",
+                "well_data_dev": "Extracted from the WELL DATA D/E/V fallback survey block because no REMARKS: survey table was present.",
+                "unknown": "Source section could not be reliably determined."
+              }
+            }
+          }
+        }
+      },
+      "cum_rotating_hours": {
+        "type": "number",
+        "method": "extract",
+        "estimateSourceAndConfidence": true,
+        "description": "Cumulative rotating hours from the drill string / BHA block (commonly labeled CUM. ROT. HRS or CUM ROTATING HRS); leave absent if blank."
+      },
+      "bha_length": {
+        "type": "number",
+        "method": "extract",
+        "estimateSourceAndConfidence": true,
+        "description": "Bottom hole assembly total length from the drill string / BHA section (commonly labeled BHA LENGTH); leave absent if blank."
+      },
+      "bha_hours": {
+        "type": "number",
+        "method": "extract",
+        "estimateSourceAndConfidence": true,
+        "description": "Accumulated bottom hole assembly hours from the drill string / BHA section (commonly labeled BHA HRS or BHA HOURS); leave absent if blank."
+      },
+      "drilling_bha": {
+        "type": "string",
+        "method": "extract",
+        "estimateSourceAndConfidence": true,
+        "description": "Complete drilling bottom hole assembly component string description from the DRILLING BHA or BHA section, joining wrapped lines verbatim; leave absent if blank."
+      },
+      "well_profile": {
+        "type": "string",
+        "method": "extract",
+        "estimateSourceAndConfidence": true,
+        "description": "Well trajectory profile label from the well/BHA section (commonly labeled WELL PROFILE, such as Vertical, Directional, S-Type, J-Type, or Horizontal); leave absent if blank."
+      },
+      "string_weight_up_kip": {
+        "type": "number",
+        "method": "extract",
+        "estimateSourceAndConfidence": true,
+        "description": "Pick-up drill string weight in kips (1,000 lbf) from the drill string section (commonly labeled UP, PICK UP WT, or STR. WT. UP); leave absent if blank."
+      },
+      "string_weight_down_kip": {
+        "type": "number",
+        "method": "extract",
+        "estimateSourceAndConfidence": true,
+        "description": "Slack-off drill string weight in kips (1,000 lbf) from the drill string section (commonly labeled DOWN, SLACK OFF WT, or STR. WT. DOWN); leave absent if blank."
+      },
+      "mud_weight_ppg": {
+        "type": "number",
+        "method": "extract",
+        "estimateSourceAndConfidence": true,
+        "description": "Drilling fluid density in ppg from the MUD DATA / DRILLING FLUID properties block (commonly labeled WT, MUD WT, or DENSITY); ignore Page 2 DAILY MUD USAGE bag lists."
+      },
+      "funnel_viscosity_sec": {
+        "type": "number",
+        "method": "extract",
+        "estimateSourceAndConfidence": true,
+        "description": "Marsh funnel viscosity in seconds per quart from the MUD DATA block (commonly labeled VIS or FUNNEL VIS); leave absent if blank."
+      },
+      "water_loss": {
+        "type": "number",
+        "method": "extract",
+        "estimateSourceAndConfidence": true,
+        "description": "API or HTHP filtrate water loss value from the MUD DATA block (commonly labeled W.L., WL, or WATER LOSS); leave absent if blank."
+      },
+      "filter_cake": {
+        "type": "number",
+        "method": "extract",
+        "estimateSourceAndConfidence": true,
+        "description": "Filter cake thickness from the MUD DATA block (commonly labeled F.C., CAKE, or FILTER CAKE); leave absent if blank."
+      },
+      "mud_ph": {
+        "type": "number",
+        "method": "extract",
+        "estimateSourceAndConfidence": true,
+        "description": "Drilling fluid pH from the MUD DATA block (labeled pH); leave absent if blank."
+      },
+      "plastic_viscosity": {
+        "type": "number",
+        "method": "extract",
+        "estimateSourceAndConfidence": true,
+        "description": "Plastic viscosity from the MUD DATA block (commonly labeled PV or P.V.); leave absent if blank."
+      },
+      "yield_point": {
+        "type": "number",
+        "method": "extract",
+        "estimateSourceAndConfidence": true,
+        "description": "Yield point from the MUD DATA block (commonly labeled YP or Y.P.); leave absent if blank."
+      },
+      "gel_strengths": {
+        "type": "string",
+        "method": "extract",
+        "estimateSourceAndConfidence": true,
+        "description": "Gel strength readings from the MUD DATA block (commonly labeled GELS or GEL 10s/10m), preserved verbatim as a string including slash separators (for example 8/14); leave absent if blank."
+      },
+      "solids_pct": {
+        "type": "number",
+        "method": "extract",
+        "estimateSourceAndConfidence": true,
+        "description": "Total solids percentage from the MUD DATA block (commonly labeled SOLIDS or SOLIDS %); extract the numeric percentage value without dividing by 100."
+      },
+      "chlorides": {
+        "type": "number",
+        "method": "extract",
+        "estimateSourceAndConfidence": true,
+        "description": "Chloride concentration from the MUD DATA block (commonly labeled Cl-, CHLORIDES, or CL); extract the printed numeric value."
+      },
+      "ecd_ppg": {
+        "type": "number",
+        "method": "extract",
+        "estimateSourceAndConfidence": true,
+        "description": "Equivalent circulating density in ppg from the MUD DATA block (labeled ECD); leave absent if blank."
+      },
+      "mud_volume_total_bbl": {
+        "type": "number",
+        "method": "extract",
+        "estimateSourceAndConfidence": true,
+        "description": "Total active/system mud volume in barrels from the MUD VOLUME summary (labeled TOTAL); leave absent if blank."
+      },
+      "mud_volume_hole_bbl": {
+        "type": "number",
+        "method": "extract",
+        "estimateSourceAndConfidence": true,
+        "description": "Mud volume in the wellbore/hole in barrels from the MUD VOLUME summary (labeled HOLE); leave absent if blank."
+      },
+      "mud_volume_pits_bbl": {
+        "type": "number",
+        "method": "extract",
+        "estimateSourceAndConfidence": true,
+        "description": "Active pit mud volume in barrels from the MUD VOLUME summary (commonly labeled PITS or ACTIVE PITS); leave absent if blank."
+      },
+      "mud_volume_reserve_bbl": {
+        "type": "number",
+        "method": "extract",
+        "estimateSourceAndConfidence": true,
+        "description": "Reserve mud volume in barrels from the MUD VOLUME summary (labeled RESERVE); leave absent if blank."
+      },
+      "losses_24hr_total_bbl": {
+        "type": "number",
+        "method": "extract",
+        "estimateSourceAndConfidence": true,
+        "description": "Total 24-hour mud losses in barrels from the 24 HR LOSSES summary (labeled TOTAL); extract explicit 0 when printed, leave absent if blank."
+      },
+      "losses_24hr_hole_bbl": {
+        "type": "number",
+        "method": "extract",
+        "estimateSourceAndConfidence": true,
+        "description": "Downhole 24-hour mud losses in barrels from the 24 HR LOSSES summary (commonly labeled HOLE or DOWNHOLE); extract explicit 0 when printed, leave absent if blank."
+      },
+      "losses_24hr_surface_bbl": {
+        "type": "number",
+        "method": "extract",
+        "estimateSourceAndConfidence": true,
+        "description": "Surface 24-hour mud losses in barrels from the 24 HR LOSSES summary (labeled SURFACE); extract explicit 0 when printed, leave absent if blank."
+      },
+      "losses_24hr_dump_bbl": {
+        "type": "number",
+        "method": "extract",
+        "estimateSourceAndConfidence": true,
+        "description": "Dumped/discarded 24-hour mud volume in barrels from the 24 HR LOSSES summary (commonly labeled DUMP or DUMPED); extract explicit 0 when printed, leave absent if blank."
+      },
+      "returns_pct": {
+        "type": "number",
+        "method": "extract",
+        "estimateSourceAndConfidence": true,
+        "description": "Percentage of mud returns from the fluid/losses block (commonly labeled RETURNS or RETURNS %); extract the printed numeric percentage without dividing by 100."
+      },
+      "downtime_entries": {
+        "type": "array",
+        "description": "Rows from the DOWNTIME / NPT breakdown table showing daily and cumulative downtime hours by responsible party.",
+        "items": {
+          "type": "object",
+          "properties": {
+            "party": {
+              "type": "string",
+              "method": "extract",
+              "estimateSourceAndConfidence": true,
+              "description": "Responsible party, contractor, or category label for this downtime row (for example KOC, Contractor, Service Co, or Weather)."
+            },
+            "daily_hours": {
+              "type": "number",
+              "method": "extract",
+              "estimateSourceAndConfidence": true,
+              "description": "24-hour / daily downtime hours for this party row; extract explicit 0 when printed, leave absent if blank."
+            },
+            "cumulative_hours": {
+              "type": "number",
+              "method": "extract",
+              "estimateSourceAndConfidence": true,
+              "description": "Cumulative well downtime hours for this party row; extract explicit 0 when printed, leave absent if blank."
+            }
+          }
+        }
+      },
+      "bop_test_pressure_psi": {
+        "type": "number",
+        "method": "extract",
+        "estimateSourceAndConfidence": true,
+        "description": "Blowout preventer test pressure in psi from the BOP TEST block (commonly labeled BOP TEST PRESS or TEST PRESSURE); leave absent if blank."
+      },
+      "bop_test_date": {
+        "type": "date",
+        "method": "extract",
+        "estimateSourceAndConfidence": true,
+        "description": "Date of the last BOP pressure test from the BOP TEST block. KOC prints BOP test date in US month/day/year order (M/D/YYYY, for example 1/15/2020), distinct from DMY SPUD DATE and header DATE; normalize to YYYY-MM-DD and leave absent if blank."
+      }
+    }
+  }
+}

@@ -17,6 +17,12 @@ test('maps documented CU polygons and bounding boxes across absolute page number
   assert.equal(regions('D(2,1,2,3,4)', { ...content, startPageNumber: 2, pages: [content.pages[1]] }).sources[0].pageNumber, 2);
 });
 
+test('supports absolute grounding through page 62 and rejects page 63', () => {
+  const document = { unit: 'inch', pages: [{ pageNumber: 62, width: 8, height: 10 }] };
+  assert.equal(regions('D(62,1,2,3,4)', document).sources[0].pageNumber, 62);
+  assert.equal(regions('D(63,1,2,3,4)', document).sources.length, 0);
+});
+
 test('does not invent sources from missing grounding, metadata, units, invalid or ambiguous geometry', () => {
   assert.deepEqual(regions(undefined), { sources: [] });
   for (const source of [

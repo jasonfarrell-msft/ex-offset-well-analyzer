@@ -10,22 +10,22 @@ resource foundryAccount 'Microsoft.CognitiveServices/accounts@2026-11-01' existi
   name: foundryAccountName
 }
 
-// Caller verified this built-in role includes binary analyze/read/results.
-var readerRoleId = subscriptionResourceId(
+// Foundry User is required for Azure AI Foundry model operations.
+var foundryUserRoleId = subscriptionResourceId(
   'Microsoft.Authorization/roleDefinitions',
-  '379c52cb-64de-498c-8b5b-c6170d6c49d4'
+  '53ca6127-db72-4b80-b1b0-d745d6d5456d'
 )
 
-// This module performs exactly one mutation: this account-scoped assignment.
+// This module performs one account-scoped assignment for Foundry model operations.
 // Role assignments do not support tags. No deployer or group-wide grants.
-resource contentUnderstandingReader 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
-  name: guid(foundryAccount.id, principalId, readerRoleId)
+resource foundryUser 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  name: guid(foundryAccount.id, principalId, foundryUserRoleId)
   scope: foundryAccount
   properties: {
-    roleDefinitionId: readerRoleId
+    roleDefinitionId: foundryUserRoleId
     principalId: principalId
     principalType: 'ServicePrincipal'
   }
 }
 
-output roleAssignmentId string = contentUnderstandingReader.id
+output roleAssignmentId string = foundryUser.id

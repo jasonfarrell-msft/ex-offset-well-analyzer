@@ -13,7 +13,7 @@
     "test:server": "node --test server/*.test.mjs",
     "test:client": "vitest run",
     "test:browser": "playwright test",
-    "check": "node --check server/index.mjs && node --check server/app.mjs && node --check server/content-understanding.mjs"
+    "check": "node --check server/index.mjs && node --check server/app.mjs && node --check server/pdf.mjs && node --check server/pdf-worker.mjs && node --check server/content-understanding.mjs && node --check server/classification.mjs && node --check server/boundary-detection.mjs && node --check server/processing.mjs && node --check server/limits.mjs && node --check server/drill-history.mjs"
   },
   "dependencies": {
     "@azure/identity": "4.14.1",

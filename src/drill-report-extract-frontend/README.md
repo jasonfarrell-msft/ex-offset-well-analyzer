@@ -45,7 +45,7 @@ ignore rules do not inspect file contents or protect already tracked files.
 ## Content Understanding contract
 
 Fixed service: `https://foundry-sandbox-swc-mx01.services.ai.azure.com`.
-Analyzer: `drill_report_extraction_complete_v4`.
+Analyzer: `drill_report_extraction_complete_v5` (with live `drill_report_extraction_complete_v4` preserved untouched as the rollback baseline).
 API: `2026-06-01-preview`.
 
 The configured analyzer uses `standard.2026-06-01-preview` and was verified
@@ -156,22 +156,158 @@ region does not establish analyzer/model data residency. Only upload documents
 you are authorized to share. Do not use this preview for sensitive or regulated
 documents without a separately approved data-handling review.
 
-The UI has four steps. Upload/analyze in Step 1; success automatically replaces
-the upload screen with **Review results** in Step 2 and moves focus to its heading
-at the top of the page. Object/array groups expand and collapse with native
-keyboard-accessible buttons; nested children are indented and retain their own
-confidence. Review places the original PDF on the left and the extracted field
-table on the right (stacked on smaller screens). **Looks good** advances to Step 3,
-which shows the field table alone and the green **Process** action.
-Back to review keeps the current result; choosing another report clears it from
-the UI.
+The UI has four steps. Step 1 inspects a PDF automatically, splits any detected
+reports locally, and extracts them with at most three concurrent analyses. It
+shows per-report queued/analyzing/ready/failed/stopped states and supports Retry
+and Stop remaining. Step 2 is an accessible horizontally scrollable tabbed
+review: each report keeps its own split PDF, page ranges, confidence disclosure,
+overlay-aligned source controls, and expandable extracted-field table.
+**Looks good** advances to Step 3 when at least one report succeeded.
 
-Uploads and extraction show an indeterminate, reduced-motion-aware busy indicator
-with real phase messaging, not estimated percentages. Duplicate submissions are
-blocked while work is in flight. Process has its own accessible busy indicator
-and blocks navigation/duplicate submissions. Only confirmed success advances to
-**Part 4 / Complete**, with a button back to Step 1 that clears the document and
-result. Errors stay on Step 3; uncertain browser outcomes are not resubmitted.
+Step 3 lists all ready reports with their assessment status. Only eligible
+reports are selectable (and selected by default); skipped and held reports
+remain visible and inspectable with disabled checkboxes. Select all selects
+only eligible reports, and users may deselect eligible reports before clicking
+**Process**. If no reports qualify, Step 3 shows **No reports eligible for
+Fabric** and disables submission. Green **Process** sends each selected report
+individually to `POST /api/process`; only confirmed saves advance to Step 4.
+Step 4 summarizes saved, policy skips, held, user-deselected, and failed
+reports and resets cleanly for another bundle.
+
+### Document classification & dual-analyzer routing
+
+Each split single-report PDF is classified on the server before extraction using
+the GA `2025-11-01` Content Understanding classifier `cu_drill_report_classifier_v1`
+(defined in `analyzers/cu_drill_report_classifier_v1.json`, Studio project name
+`cu-drill-report-classifier-v1`, completion model `gpt-5.4-mini`, `enableSegment: false`,
+categories `KOC`, `PTTEP`, and `other`). Startup readiness verifies all three
+analyzers: the classifier (`2025-11-01`), the PTTEP extractor
+(`drill_report_extraction_complete_v5`, `2026-06-01-preview`), and the KOC
+extractor (`koc_drill_report_v1`, GA `2025-11-01`, tagged
+`requestedName: "koc-drill-report-v1"`, defined in `analyzers/koc_drill_report_v1.json`).
+
+- **`PTTEP` (verified)**: Requires `category: "PTTEP"`, clean whole-report coverage,
+  PTTEP operator + Time Log (`Start Time` / `End Time`) structural cues, and no
+  conflicting KOC cues before dispatching Stage 2 (`drill_report_extraction_complete_v5`).
+- **`KOC` (verified)**: Requires `category: "KOC"`, clean whole-report coverage,
+  KOC daily drilling report header + `OPERATIONAL DISTRIBUTION` (`HRS` / `P` / `NP`)
+  structural cues, and no conflicting PTTEP cues before dispatching Stage 2
+  (`koc_drill_report_v1`, GA `2025-11-01`). KOC reports use KOC-native eligibility
+  rules (`reported_drilling_hours + hours_trips + hours_other`, `operations[]`,
+  daily `footage_24_hrs`, and grounded `depth_unit` fallback) and show full
+  extracted tables, PDF overlays, assessment, and Fabric selection when eligible.
+- **`other` (unrecognized/conflicting)**: Stops after Stage 1 classification
+  without invoking either extractor. In Review, the tab remains visible with its
+  server-assigned `Other` tag, original PDF preview, and a **Review declined**
+  explanation. Accepting, selecting, or publishing declined reports is blocked in
+  both the UI and `POST /api/process` (`422 report_type_not_supported`), while
+  mixed bundles continue with eligible PTTEP and KOC reports.
+- **Provenance**: Approved Bronze JSON metadata records `classifiedAt`,
+  `documentType` (`PTTEP` or `KOC`), `classificationRoute` (`extract_pttep` or
+  `extract_koc`), `classifierAnalyzerId`, `classifierApiVersion`,
+  `classifierProjectName`, and the Stage 2 `analyzerId` / `apiVersion` from the
+  retained server job (never from filenames or browser headers), without saving PDFs.
+- **Quota accounting**: `MAX_REQUESTS_*` bounds logical single-report uploads,
+  while `MAX_PAGES_*` bounds total billable upstream pages across both Stage 1
+  classification and Stage 2 extraction (`other` never consumes Stage 2 pages).
+
+### Offset well analysis review & Fabric eligibility policy
+
+Each successfully extracted (or recovered) report is evaluated on the server
+by `server/drill-history.mjs` (`assessDrillHistory`) and returned separately as
+`drillHistory` on `GET /api/analyses/:id`. Rules are evaluated per report in
+strict fail-closed order:
+
+1. **Needs review (`needs_review`)**: Holds automatic qualification on truncated
+   or warned extractions, invalid or missing source grounding on a decisive
+   fact, conflicting evidence (such as explicit `0` daily drilling hours paired
+   with a performed-drilling entry, or a reaming/cement-only/planned narrative
+   mislabeled as drilling), or whenever neither rule below can be established.
+2. **Drilling evidence found (`drilling_evidence`)**: Requires a grounded
+   `comments[].activity_kind: "new_formation_drilling"` entry whose grounded
+   narrative explicitly describes performed new-hole drilling on the current
+   well during this period, corroborated by either grounded positive
+   `reported_drilling_hours` or a grounded positive measured-depth
+   `comments[].new_hole_interval` (`from_md < to_md`, consistent MD unit; TVD
+   and mixed units are rejected). Moving the rig earlier in the same day is not
+   a veto.
+3. **Skip: rig move only (`rig_move_only`)**: Requires grounded
+   `reported_drilling_hours === 0`, grounded `reporting_period_hours > 0`, no
+   competing drilling or non-rig-move activity, and verified nonduplicate
+   grounded rig-move durations (hours or minutes, checked against timestamps
+   for overlap/consistency) accounting for the full stated reporting period.
+   Non-drilling operations such as casing, survey, cement, or standby are held
+   for review rather than discarded as rig moves.
+
+Publication readiness (`fabricEligible`) is computed separately: only
+`drilling_evidence` with a grounded `well_id` and a valid, grounded calendar
+`report_date` is eligible. A drilling report missing either remains visible as
+*Drilling evidence found — held: missing or unverified well ID or report date.*
+Field confidence scores are displayed separately and are not used as a blanket
+eligibility cutoff.
+
+`POST /api/process` enforces `job.drillHistory?.fabricEligible === true` on the
+retained server job after result matching and duplicate/conflict checks,
+rejecting unassessed or ineligible jobs with HTTP `422 report_not_eligible`
+before reserving quota or calling Fabric. For supported extracted reports
+(`extract_pttep` or `extract_koc`) held as `needs_review` or held
+`drilling_evidence` (missing/unverified well ID or date), a reviewer may
+explicitly toggle **Accept for Fabric** per report in Step 2 (off by default,
+never auto-accepted, with an optional concise note up to 200 characters). When
+submitted with `allowNeedsReviewOverride: true`, `POST /api/process` allows
+that held job and records authoritative override provenance (`eligibilityOverride`,
+`originalEligibilityStatus`, `originalEligibilityReasons`, `overriddenAt`, and
+optional `overrideNote`) in Bronze `metadata`. Confirmed `rig_move_only` skips
+and declined `other` reports remain strictly non-overridable (`422`), client-supplied
+`drillHistory` is always rejected, and the `{ metadata, extracted, rawResult }`
+Bronze JSON envelope is unchanged.
+
+#### Extraction analyzer schema & rollback baseline
+
+`drill_report_extraction_complete_v5` (`2026-06-01-preview`, defined at
+`analyzers/drill_report_extraction_complete_v5_candidate.json`) extends the
+unchanged `drill_report_extraction_complete_v4` rollback baseline with optional
+grounded `report_date`, `reported_drilling_hours`, `reporting_period_hours`,
+`comments[].activity_kind`, and `comments[].new_hole_interval`. Live synthetic
+validation verified polygon `source` grounding on all decisive fields (including
+`classify` field `comments[].activity_kind`) across positive drilling, mixed
+rig-move/drilling, rig-move-only, and ambiguous/reaming cases. Missing
+assessments or incompatible v4 responses continue to fail closed
+(`needs_review`, held).
+
+Uploads and extraction show reduced-motion-aware busy indicators with real phase
+messaging, not estimated percentages. Duplicate submissions and navigation are
+blocked during active work. Uncertain browser outcomes are never resubmitted.
+
+### Automatic report-boundary detection
+
+The browser performs deterministic detection before any billable Content
+Understanding call:
+
+1. A 1-page PDF is one report and needs no boundary-detection call.
+2. More than one top-level PDF bookmark/outline produces exact bookmark page
+   ranges only when they cover the PDF contiguously from page 1.
+3. Complete `Page 1 of N` … `Page N of N` sequences recognize both a single
+   complete report and contiguous merged-report sequences.
+4. A recurring footer counter reset (for example `1, 2, 1, 2`) is recognized
+   only when the reset pattern covers the bundle.
+
+If none is conclusive, the browser automatically sends bounded per-page header,
+footer, and image-only thumbnail data to `POST /api/detect-boundaries`. The
+backend requires same-origin and `X-Drill-Upload: 1`, validates/decodes the
+bounded JSON request, and calls deployed `gpt-5.4-mini` on
+`foundry-sandbox-swc-mx01` with Azure Identity only. `gpt-5.4-mini` is configured
+through `BOUNDARY_MODEL_DEPLOYMENT` and `BOUNDARY_API_VERSION` in
+`.env.example`; no key or browser token is accepted. The server validates strict
+structured output for contiguous non-overlapping `1..totalPages` coverage and at
+most 31 reports. If AI is unavailable, times out, or cannot produce valid
+coverage, it fails closed and no report is sent to Content Understanding.
+
+After deterministic or AI boundaries are confirmed, `pdf-lib` creates one local
+sub-PDF per report. Each sub-PDF page 1 maps directly to Content Understanding
+page 1, which keeps grounding overlays aligned. The original bundle and sub-PDF
+files remain browser-local. Batch analyses use at most three concurrent uploads;
+the server retains 50 temporary jobs for 45 minutes and supports 62 pages.
 
 ### Fabric processing configuration and endpoint
 
@@ -243,8 +379,21 @@ only the capability and unchanged normalized UI result:
     "uploadedBy": "anonymous",
     "analyzerId": "<configured analyzer>",
     "apiVersion": "<configured Content Understanding API version>",
+    "classifiedAt": "<UTC ISO-8601 classification completion time>",
+    "documentType": "PTTEP",
+    "classificationRoute": "extract_pttep",
+    "classifierAnalyzerId": "cu_drill_report_classifier_v1",
+    "classifierApiVersion": "2025-11-01",
+    "classifierProjectName": "cu-drill-report-classifier-v1",
     "analyzedAt": "<UTC ISO-8601 success time>",
-    "sentAt": "<UTC ISO-8601 process-invocation time>"
+    "sentAt": "<UTC ISO-8601 process-invocation time>",
+    "bundleName": "<optional sanitized original bundle filename>",
+    "bundleSha256": "<optional 64-character bundle SHA-256>",
+    "reportIndex": 1,
+    "reportTotal": 31,
+    "reportLabel": "<optional sanitized report label>",
+    "sourcePageStart": 1,
+    "sourcePageEnd": 2
   },
   "extracted": { "tables": [], "truncated": false, "warnings": false },
   "rawResult": { "contents": [] }
@@ -273,6 +422,14 @@ or invalid names become null; names never select paths and are never logged.
 Filename is optional, client-reported descriptive metadata, not trusted identity.
 SHA-256 is lineage information, not an automatic duplicate-document rejection.
 Original PDF bytes are never included in the envelope or sent to Fabric.
+
+Browser batch uploads also send bounded, sanitized bundle lineage headers:
+`X-Drill-Bundle-Name`, `X-Drill-Bundle-Sha256`, `X-Drill-Report-Index`,
+`X-Drill-Report-Total`, `X-Drill-Report-Label`, `X-Drill-Source-Start`, and
+`X-Drill-Source-End`. The server validates report numbering, source ranges,
+SHA-256 shape, and label safety before retaining the lineage fields in
+`metadata`. These fields never enter OneLake path segments; destination paths
+continue to use only a server-generated UUID.
 
 The OneLake client uses existing `@azure/identity` `ClientSecretCredential` and
 Node's HTTPS fetch; no new package is needed. It requests
@@ -416,9 +573,10 @@ changes to the separate advisor app are required.
 Set `PUBLIC_ORIGIN` to the canonical App Service HTTPS origin,
 `AZURE_AUTH_MODE=managed-identity`, and enable analysis only after RBAC and health
 verification. Never set `AZURE_CLIENT_ID`, a client secret, or service keys.
-Assign the built-in **Cognitive Services Content Understanding Reader**
-(`379c52cb-64de-498c-8b5b-c6170d6c49d4`) at the **specific Foundry resource** scope;
-its live definition includes analyzer read, binary analyze, and result read.
+Assign the built-in **Foundry User**
+(`53ca6127-db72-4b80-b1b0-d745d6d5456d`) at the **specific Foundry account**
+scope. This role supports Azure AI Foundry model operations, including boundary
+detection and Content Understanding analysis.
 Do not assign subscription/RG Contributor, Foundry-wide management privileges,
 or permissions on the separate Document Intelligence resource.
 

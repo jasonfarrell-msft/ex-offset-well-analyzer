@@ -12,7 +12,7 @@ param appResourceGroupName string = 'rg-welladvisor-mx01'
 @description('Existing resource group containing the unchanged Foundry account.')
 param foundryResourceGroupName string = 'rg-client-sandbox-eus2-mx01'
 
-@description('Existing Foundry account; only an account-scoped Reader assignment is created.')
+@description('Existing Foundry account; only an account-scoped Foundry User assignment is created.')
 param foundryAccountName string = 'foundry-sandbox-swc-mx01'
 
 @description('Exact hosting plan name approved in prepare-plan.json.')
@@ -58,19 +58,24 @@ module hostingPlan './modules/app-service-plan.bicep' = {
   }
 }
 
+resource existingApp 'Microsoft.Web/sites@2026-08-01' existing = {
+  name: appServiceName
+  scope: resourceGroup(targetSubscriptionId, appResourceGroupName)
+}
+
+var currentAppSettings = list('${existingApp.id}/config/appsettings', '2026-08-01').properties
+
 module webApp './modules/app-service.bicep' = {
   name: '${appServiceName}-deployment'
   scope: resourceGroup(targetSubscriptionId, appResourceGroupName)
   params: {
-    location: location
-    tags: tags
     appServiceName: appServiceName
-    appServicePlanId: hostingPlan.outputs.appServicePlanId
+    currentSettings: currentAppSettings
   }
 }
 
-module foundryReader './modules/role-assignments.bicep' = {
-  name: '${appServiceName}-foundry-reader'
+module foundryUser './modules/role-assignments.bicep' = {
+  name: '${appServiceName}-foundry-user'
   scope: resourceGroup(targetSubscriptionId, foundryResourceGroupName)
   params: {
     foundryAccountName: foundryAccountName
@@ -83,4 +88,4 @@ output appServicePlanId string = hostingPlan.outputs.appServicePlanId
 output principalId string = webApp.outputs.principalId
 output defaultHostName string = webApp.outputs.defaultHostName
 output publicOrigin string = webApp.outputs.publicOrigin
-output foundryRoleAssignmentId string = foundryReader.outputs.roleAssignmentId
+output foundryRoleAssignmentId string = foundryUser.outputs.roleAssignmentId

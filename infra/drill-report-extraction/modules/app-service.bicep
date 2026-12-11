@@ -1,47 +1,14 @@
 targetScope = 'resourceGroup'
 
-@description('Approved hosting region.')
-param location string
-
-@description('Five session and ownership tags, applied to the new web app.')
-param tags object
-
 @description('Exact approved App Service name.')
 param appServiceName string
 
-@description('Resource ID of the new single-instance Linux S1 plan.')
-param appServicePlanId string
+@description('Complete live app-settings collection; preserve Key Vault references and unrelated settings.')
+@secure()
+param currentSettings object
 
-resource webApp 'Microsoft.Web/sites@2026-08-01' = {
+resource webApp 'Microsoft.Web/sites@2026-08-01' existing = {
   name: appServiceName
-  location: location
-  tags: tags
-  kind: 'app,linux'
-  identity: {
-    type: 'SystemAssigned'
-  }
-  properties: {
-    serverFarmId: appServicePlanId
-    reserved: true
-    httpsOnly: true
-    // Intentional anonymous demo ingress. No shared networking or SCM restrictions.
-    publicNetworkAccess: 'Enabled'
-    siteConfig: {
-      linuxFxVersion: 'NODE|24-lts'
-      alwaysOn: true
-      numberOfWorkers: 1
-      healthCheckPath: '/api/health'
-      minTlsVersion: '1.2'
-      scmMinTlsVersion: '1.2'
-      ftpsState: 'Disabled'
-      httpLoggingEnabled: false
-      detailedErrorLoggingEnabled: false
-      requestTracingEnabled: false
-      remoteDebuggingEnabled: false
-      // Oryx uses npm start (plain node server/index.mjs); no startup override,
-      // PM2 cluster, Easy Auth, CORS or browser credentials.
-    }
-  }
 }
 
 // Separate child avoids a self-reference and uses the actual platform hostname,
@@ -49,28 +16,28 @@ resource webApp 'Microsoft.Web/sites@2026-08-01' = {
 resource appSettings 'Microsoft.Web/sites/config@2026-08-01' = {
   parent: webApp
   name: 'appsettings'
-  properties: {
+  properties: union(currentSettings, {
     AZURE_AUTH_MODE: 'managed-identity'
-    ANALYSIS_ENABLED: 'true'
-    PUBLIC_ORIGIN: 'https://${webApp.properties.defaultHostName}'
     NODE_ENV: 'production'
     SCM_DO_BUILD_DURING_DEPLOYMENT: 'true'
     ENABLE_ORYX_BUILD: 'true'
     ORYX_DISABLE_COMPRESSION: 'true'
     NPM_CONFIG_PRODUCTION: 'false'
     WEBSITES_CONTAINER_START_TIME_LIMIT: '1800'
-    // App Service supplies PORT; server/config.mjs otherwise defaults to 8080.
-    // Explicitly preserve the safe config.mjs defaults; these in-memory limits
-    // reset on restart/replacement and are NOT a durable or financial cap.
-    MAX_REQUESTS_PER_HOUR: '6'
-    MAX_REQUESTS_PER_DAY: '20'
-    MAX_REQUESTS_PER_PROCESS: '40'
-    MAX_PAGES_PER_HOUR: '20'
-    MAX_PAGES_PER_DAY: '50'
-    MAX_PAGES_PER_PROCESS: '100'
-    // Endpoint, analyzer ID and required preview API are fixed in config.mjs.
-    // WEBSITE_INSTANCE_ID is platform supplied. No AZURE_CLIENT_ID or secrets.
-  }
+    // Raise the existing in-memory quotas for the approved 31-report / 62-page batch.
+    MAX_REQUESTS_PER_HOUR: '50'
+    MAX_REQUESTS_PER_DAY: '150'
+    MAX_REQUESTS_PER_PROCESS: '300'
+    MAX_PAGES_PER_HOUR: '150'
+    MAX_PAGES_PER_DAY: '400'
+    MAX_PAGES_PER_PROCESS: '800'
+    ANALYSIS_CONCURRENT_REQUESTS: '3'
+    BOUNDARY_CONCURRENT_REQUESTS: '1'
+    BOUNDARY_ATTEMPTS_PER_MINUTE: '10'
+    BOUNDARY_TIMEOUT_MS: '30000'
+    BOUNDARY_MODEL_DEPLOYMENT: 'gpt-5.4-mini'
+    BOUNDARY_API_VERSION: '2024-10-21'
+  })
 }
 
 resource scmBasicAuth 'Microsoft.Web/sites/basicPublishingCredentialsPolicies@2026-08-01' = {

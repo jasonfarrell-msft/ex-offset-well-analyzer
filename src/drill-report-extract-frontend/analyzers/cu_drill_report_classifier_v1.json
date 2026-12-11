@@ -1,0 +1,25 @@
+{
+  "baseAnalyzerId": "prebuilt-document",
+  "description": "Single-report drilling report classifier (project: cu-drill-report-classifier-v1) categorizing whole reports as KOC, PTTEP, or other.",
+  "tags": {
+    "studioProject": "cu-drill-report-classifier-v1"
+  },
+  "config": {
+    "returnDetails": true,
+    "enableSegment": false,
+    "contentCategories": {
+      "KOC": {
+        "description": "Kuwait Oil Company (KOC) Daily Drilling Report. Identified by a KOC or Kuwait Oil Company Daily Drilling Report header and an Operational Distribution table or summary with HRS, P (Productive), and NP (Non-Productive) columns or codes. Exclude non-drilling reports or conflicting PTTEP structures."
+      },
+      "PTTEP": {
+        "description": "PTTEP (PTT Exploration and Production) Daily Drilling Report. Identified by a PTTEP or PTT Exploration and Production daily drilling report header and a Time Log table with Start Time and End Time columns (not a KOC Operational Distribution HRS/P/NP table, and not a non-drilling workover, completion, or well-test report)."
+      },
+      "other": {
+        "description": "Any document that is not clearly and unambiguously a single KOC or PTTEP daily drilling report, including unfamiliar operators, unsupported layouts, non-drilling reports, conflicting or mixed KOC and PTTEP cues, or non-drilling documents."
+      }
+    }
+  },
+  "models": {
+    "completion": "gpt-5.4-mini"
+  }
+}

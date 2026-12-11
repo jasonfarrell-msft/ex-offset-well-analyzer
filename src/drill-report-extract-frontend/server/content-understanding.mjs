@@ -24,13 +24,13 @@ export async function readBoundedJson(response, maxBytes = 2 * 1024 * 1024) {
   }
 }
 
-export function validateOperationLocation(location, config) {
+export function validateOperationLocation(location, config, expectedApiVersion = config.apiVersion) {
   let url;
   try { url = new URL(location); }
   catch { throw new AppError(502, 'invalid_operation', 'The analyzer returned an invalid polling address.', { uncertain: true }); }
   if (url.origin !== config.endpoint || url.protocol !== 'https:' || url.username || url.password
       || url.hash || !/^\/contentunderstanding\/analyzerResults\/[a-zA-Z0-9_-]{1,128}$/.test(url.pathname)
-      || url.searchParams.get('api-version') !== config.apiVersion
+      || url.searchParams.get('api-version') !== expectedApiVersion
       || [...url.searchParams].length !== 1) {
     throw new AppError(502, 'invalid_operation', 'The analyzer returned an unexpected polling address.', { uncertain: true });
   }
@@ -38,12 +38,18 @@ export function validateOperationLocation(location, config) {
 }
 
 export class ContentUnderstanding {
-  constructor(config, credential, { fetchImpl = fetch, delay = sleep, now = Date.now } = {}) {
+  constructor(config, credential, {
+    fetchImpl = fetch, delay = sleep, now = Date.now,
+    analyzerId = config.analyzerId, apiVersion = config.apiVersion,
+  } = {}) {
     this.config = config;
     this.credential = credential;
     this.fetch = fetchImpl;
     this.delay = delay;
     this.now = now;
+    this.analyzerId = analyzerId;
+    this.apiVersion = apiVersion;
+    this.useAllowInputTruncation = apiVersion !== '2025-11-01';
   }
 
   async request(url, options = {}, timeoutMs = 30_000) {
@@ -58,7 +64,7 @@ export class ContentUnderstanding {
 
   async verify() {
     const c = this.config;
-    const response = await this.request(`${c.endpoint}/contentunderstanding/analyzers/${c.analyzerId}?api-version=${c.apiVersion}`);
+    const response = await this.request(`${c.endpoint}/contentunderstanding/analyzers/${this.analyzerId}?api-version=${this.apiVersion}`);
     if (response.status !== 200) {
       await response.body?.cancel();
       throw new AppError(503, 'analyzer_access', 'The backend cannot read the configured analyzer.');
@@ -69,16 +75,19 @@ export class ContentUnderstanding {
     }
   }
 
-  async analyze(bytes) {
+  async analyze(bytes, { timeoutMs = this.config.analysisTimeoutMs } = {}) {
     const c = this.config;
+    const deadline = this.now() + timeoutMs;
     let accepted = false;
     let operation;
     try {
       // The billable POST is never retried, even when acceptance is uncertain.
       accepted = true;
+      const truncationParam = this.useAllowInputTruncation ? '&allowInputTruncation=false' : '';
       const response = await this.request(
-        `${c.endpoint}/contentunderstanding/analyzers/${c.analyzerId}:analyzeBinary?api-version=${c.apiVersion}&allowInputTruncation=false`,
+        `${c.endpoint}/contentunderstanding/analyzers/${this.analyzerId}:analyzeBinary?api-version=${this.apiVersion}${truncationParam}`,
         { method: 'POST', headers: { 'Content-Type': 'application/pdf' }, body: bytes },
+        Math.max(1, deadline - this.now()),
       );
       if (response.status !== 202) {
         await response.body?.cancel();
@@ -86,7 +95,7 @@ export class ContentUnderstanding {
         accepted = response.status < 400 || response.status >= 500;
         throw new AppError(502, 'analysis_rejected', 'The analyzer could not accept this report. Contact the operator.', { uncertain: accepted });
       }
-      operation = validateOperationLocation(response.headers.get('operation-location'), c);
+      operation = validateOperationLocation(response.headers.get('operation-location'), c, this.apiVersion);
       await response.body?.cancel();
     } catch (error) {
       if (error instanceof AppError) {
@@ -98,11 +107,11 @@ export class ContentUnderstanding {
       if (operation) failure.operation = operation;
       throw failure;
     }
-    return this.poll(operation, this.config.analysisTimeoutMs, 3000);
+    return this.poll(operation, Math.max(1, deadline - this.now()), 3000);
   }
 
   async reconcile(operation) {
-    return this.poll(validateOperationLocation(operation, this.config), this.config.recoveryTimeoutMs, this.config.recoveryPollMs);
+    return this.poll(validateOperationLocation(operation, this.config, this.apiVersion), this.config.recoveryTimeoutMs, this.config.recoveryPollMs);
   }
 
   async poll(operation, timeoutMs, intervalMs) {

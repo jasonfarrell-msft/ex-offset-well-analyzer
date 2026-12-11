@@ -1,0 +1,471 @@
+{
+  "baseAnalyzerId": "prebuilt-document",
+  "description": "Extract structured operational facts from oil and gas Daily Drilling Reports, including well identification metadata, installed casing, midnight depth, bit penetration summary, chronological time log activities, and directional survey stations.",
+  "config": {
+    "returnDetails": true,
+    "enableOcr": true,
+    "enableLayout": true,
+    "enableFormula": false,
+    "enableFigureDescription": false,
+    "enableFigureAnalysis": false,
+    "chartFormat": "chartJs",
+    "tableFormat": "html",
+    "estimateFieldSourceAndConfidence": true,
+    "enableSegment": false,
+    "omitContent": false,
+    "segmentPerPage": false,
+    "annotationFormat": "markdown",
+    "allowInputTruncation": false
+  },
+  "fieldSchema": {
+    "name": "DailyDrillingReport",
+    "description": "Layout-agnostic extraction schema for Daily Drilling Reports.",
+    "fields": {
+      "field_name": {
+        "type": "string",
+        "method": "extract",
+        "description": "Name of the oil or gas field being drilled as stated in the report, associated with labels such as 'Field Name', 'Field', or 'Block/Field'.",
+        "estimateSourceAndConfidence": true
+      },
+      "branch_name": {
+        "type": "string",
+        "method": "extract",
+        "description": "Name or designation of the wellbore branch or hole section being reported, such as 'Original Hole' or a sidetrack designation, associated with labels such as 'Branch Name', 'Wellbore', or 'Hole Name'.",
+        "estimateSourceAndConfidence": true
+      },
+      "start_depth": {
+        "type": "object",
+        "description": "Wellbore depth at the start of the reported drilling day and its unit of measurement, associated with labels such as 'Start Depth', '00:00 Depth', or 'Previous Depth'.",
+        "properties": {
+          "value": {
+            "type": "number",
+            "method": "extract",
+            "description": "Numeric wellbore depth at the start of the reported drilling day, associated with labels such as 'Start Depth' or 'Previous Depth'.",
+            "estimateSourceAndConfidence": true
+          },
+          "unit": {
+            "type": "string",
+            "method": "extract",
+            "description": "Unit of measurement expressly stated for the reporting-day start depth, such as 'm', 'ft', 'mMD', or 'ftMD'.",
+            "estimateSourceAndConfidence": true
+          }
+        }
+      },
+      "rig": {
+        "type": "string",
+        "method": "extract",
+        "description": "Name or identifier of the drilling rig performing the reported operations, associated with labels such as 'Rig', 'Rig Name', or 'Unit'.",
+        "estimateSourceAndConfidence": true
+      },
+      "slot_name": {
+        "type": "string",
+        "method": "extract",
+        "description": "Identifier of the platform well slot or bay assigned to the well, associated with labels such as 'Slot Name', 'Slot', or 'Well Slot'.",
+        "estimateSourceAndConfidence": true
+      },
+      "rkb_to_msl": {
+        "type": "object",
+        "description": "Vertical elevation distance between the Rotary Kelly Bushing (RKB) and Mean Sea Level (MSL) with its unit of measurement, associated with labels such as 'RKB to MSL', 'RKB-MSL', or 'Air Gap'.",
+        "properties": {
+          "value": {
+            "type": "number",
+            "method": "extract",
+            "description": "Numeric vertical elevation distance between RKB and MSL, associated with labels such as 'RKB to MSL' or 'RKB-MSL'.",
+            "estimateSourceAndConfidence": true
+          },
+          "unit": {
+            "type": "string",
+            "method": "extract",
+            "description": "Unit of measurement expressly stated for the RKB to MSL elevation, such as 'm' or 'ft'.",
+            "estimateSourceAndConfidence": true
+          }
+        }
+      },
+      "company_rep": {
+        "type": "array",
+        "description": "All individual personnel names designated as the operator's on-site company representatives, associated with labels such as 'Company's Representatives', 'Company Representative', 'Company Man', or 'Wellsite Leader'.",
+        "items": {
+          "type": "string",
+          "method": "extract",
+          "description": "Full or abbreviated name of one individual company representative as written.",
+          "estimateSourceAndConfidence": true
+        }
+      },
+      "casing": {
+        "type": "object",
+        "description": "Specifications of the installed or most recently run casing string, capturing outside diameter and setting depths (measured depth and true vertical depth) with their stated units, associated with labels such as 'Casing', 'Last Casing', or 'Current Casing'.",
+        "properties": {
+          "outside_diameter_value": {
+            "type": "number",
+            "method": "extract",
+            "description": "Numeric outside diameter of the installed casing string, associated with labels such as 'OD', 'Outer Diameter', 'Outside Diameter', or 'Size' within the casing specification.",
+            "estimateSourceAndConfidence": true
+          },
+          "outside_diameter_unit": {
+            "type": "string",
+            "method": "extract",
+            "description": "Unit of measurement expressly stated for the installed casing outside diameter, such as 'in' or 'mm'.",
+            "estimateSourceAndConfidence": true
+          },
+          "measured_depth_value": {
+            "type": "number",
+            "method": "extract",
+            "description": "Numeric measured depth (distance along the wellbore) of the installed casing setting depth, associated with labels such as 'Depth', 'MD', 'mMD', or 'ftMD' within the casing specification.",
+            "estimateSourceAndConfidence": true
+          },
+          "measured_depth_unit": {
+            "type": "string",
+            "method": "extract",
+            "description": "Unit and depth basis expressly stated for the casing measured depth, such as 'mMD', 'ftMD', 'm', or 'ft'.",
+            "estimateSourceAndConfidence": true
+          },
+          "true_vertical_depth_value": {
+            "type": "number",
+            "method": "extract",
+            "description": "Numeric true vertical depth (vertical distance from datum) of the installed casing setting depth, associated with labels such as 'Depth', 'TVD', 'mTVD', or 'ftTVD' within the casing specification.",
+            "estimateSourceAndConfidence": true
+          },
+          "true_vertical_depth_unit": {
+            "type": "string",
+            "method": "extract",
+            "description": "Unit and depth basis expressly stated for the casing true vertical depth, such as 'mTVD', 'ftTVD', 'm', or 'ft'.",
+            "estimateSourceAndConfidence": true
+          }
+        }
+      },
+      "midnight_depth": {
+        "type": "object",
+        "description": "Wellbore depth reached at midnight (end of the reporting day), including measured depth and true vertical depth with their stated units, associated with labels such as 'Midnight Depth', '24:00 Depth', or 'End of Day Depth'.",
+        "properties": {
+          "measured_depth_value": {
+            "type": "number",
+            "method": "extract",
+            "description": "Numeric measured depth (along-wellbore distance) at midnight, associated with labels such as 'Midnight Depth', 'MD', 'mMD', or 'ftMD'.",
+            "estimateSourceAndConfidence": true
+          },
+          "measured_depth_unit": {
+            "type": "string",
+            "method": "extract",
+            "description": "Unit and depth basis expressly stated for the midnight measured depth, such as 'mMD', 'ftMD', 'm', or 'ft'.",
+            "estimateSourceAndConfidence": true
+          },
+          "true_vertical_depth_value": {
+            "type": "number",
+            "method": "extract",
+            "description": "Numeric true vertical depth (vertical distance from datum) at midnight, associated with labels such as 'Midnight Depth', 'TVD', 'mTVD', or 'ftTVD'.",
+            "estimateSourceAndConfidence": true
+          },
+          "true_vertical_depth_unit": {
+            "type": "string",
+            "method": "extract",
+            "description": "Unit and depth basis expressly stated for the midnight true vertical depth, such as 'mTVD', 'ftTVD', 'm', or 'ft'.",
+            "estimateSourceAndConfidence": true
+          }
+        }
+      },
+      "penetration": {
+        "type": "object",
+        "description": "Bit-run drilling penetration summary, capturing bit run identifier, start and end depths, drilled interval, drilling time, rate of penetration (ROP), cumulative depth, cumulative time, total ROP, and their stated units, associated with the 'Penetration' or 'Bit Run Summary' section.",
+        "properties": {
+          "bit_run": {
+            "type": "string",
+            "method": "extract",
+            "description": "Identifier, number, or status of the bit run within the penetration summary, such as 'NEW' or a run number, associated with labels such as 'Bit Run' or 'Run #'.",
+            "estimateSourceAndConfidence": true
+          },
+          "start_depth_value": {
+            "type": "number",
+            "method": "extract",
+            "description": "Numeric starting depth of the bit-run penetration interval, associated with labels such as 'Start', 'Depth In', or 'Start Depth' within the penetration summary.",
+            "estimateSourceAndConfidence": true
+          },
+          "start_depth_unit": {
+            "type": "string",
+            "method": "extract",
+            "description": "Unit of measurement expressly stated for the bit-run penetration start depth, such as 'm' or 'ft'.",
+            "estimateSourceAndConfidence": true
+          },
+          "end_depth_value": {
+            "type": "number",
+            "method": "extract",
+            "description": "Numeric ending depth of the bit-run penetration interval, associated with labels such as 'End', 'Depth Out', or 'End Depth' within the penetration summary.",
+            "estimateSourceAndConfidence": true
+          },
+          "end_depth_unit": {
+            "type": "string",
+            "method": "extract",
+            "description": "Unit of measurement expressly stated for the bit-run penetration end depth, such as 'm' or 'ft'.",
+            "estimateSourceAndConfidence": true
+          },
+          "interval_value": {
+            "type": "number",
+            "method": "extract",
+            "description": "Numeric drilled interval length for the bit-run penetration period, associated with labels such as 'Interval', 'Drilled', 'Footage', or 'Meterage'.",
+            "estimateSourceAndConfidence": true
+          },
+          "interval_unit": {
+            "type": "string",
+            "method": "extract",
+            "description": "Unit of measurement expressly stated for the bit-run penetration interval, such as 'm' or 'ft'.",
+            "estimateSourceAndConfidence": true
+          },
+          "time_value": {
+            "type": "number",
+            "method": "extract",
+            "description": "Numeric drilling time for the bit-run penetration interval, associated with labels such as 'Time', 'Drilling Hours', or 'Hrs' within the penetration summary.",
+            "estimateSourceAndConfidence": true
+          },
+          "time_unit": {
+            "type": "string",
+            "method": "extract",
+            "description": "Unit of measurement expressly stated for the bit-run penetration time, such as 'hr' or 'hrs'.",
+            "estimateSourceAndConfidence": true
+          },
+          "rop_value": {
+            "type": "number",
+            "method": "extract",
+            "description": "Numeric rate of penetration for the reported penetration interval, associated with labels such as 'ROP' or 'Avg ROP'.",
+            "estimateSourceAndConfidence": true
+          },
+          "rop_unit": {
+            "type": "string",
+            "method": "extract",
+            "description": "Unit of measurement expressly stated for the rate of penetration, such as 'm/hr' or 'ft/hr'.",
+            "estimateSourceAndConfidence": true
+          },
+          "cumulative_depth_value": {
+            "type": "number",
+            "method": "extract",
+            "description": "Numeric cumulative depth drilled by this bit run, associated with labels such as 'Cum Depth' or 'Cumulative Depth'.",
+            "estimateSourceAndConfidence": true
+          },
+          "cumulative_depth_unit": {
+            "type": "string",
+            "method": "extract",
+            "description": "Unit of measurement expressly stated for the bit-run cumulative depth, such as 'm' or 'ft'.",
+            "estimateSourceAndConfidence": true
+          },
+          "cumulative_time_value": {
+            "type": "number",
+            "method": "extract",
+            "description": "Numeric cumulative drilling time for this bit run, associated with labels such as 'Cum Time' or 'Cumulative Hours'.",
+            "estimateSourceAndConfidence": true
+          },
+          "cumulative_time_unit": {
+            "type": "string",
+            "method": "extract",
+            "description": "Unit of measurement expressly stated for the bit-run cumulative time, such as 'hr' or 'hrs'.",
+            "estimateSourceAndConfidence": true
+          },
+          "total_rop_value": {
+            "type": "number",
+            "method": "extract",
+            "description": "Numeric total or cumulative average rate of penetration for this bit run, associated with labels such as 'Tot ROP', 'Total ROP', or 'Cum ROP'.",
+            "estimateSourceAndConfidence": true
+          },
+          "total_rop_unit": {
+            "type": "string",
+            "method": "extract",
+            "description": "Unit of measurement expressly stated for the bit-run total rate of penetration, such as 'm/hr' or 'ft/hr'.",
+            "estimateSourceAndConfidence": true
+          }
+        }
+      },
+      "comments": {
+        "type": "array",
+        "description": "Complete chronological list of operational activity entries across the entire report from the time log or operations breakdown, associated with labels such as 'Time Log', 'Operations', 'Activity Log', or 'Comments'.",
+        "items": {
+          "type": "object",
+          "description": "One individual operational activity entry from the time log.",
+          "properties": {
+            "start_time": {
+              "type": "time",
+              "method": "extract",
+              "description": "Start timestamp of this individual operational activity interval, associated with labels such as 'Start Time', 'From', or 'Start'.",
+              "estimateSourceAndConfidence": true
+            },
+            "end_time": {
+              "type": "time",
+              "method": "extract",
+              "description": "End timestamp of this individual operational activity interval, associated with labels such as 'End Time', 'To', or 'End'.",
+              "estimateSourceAndConfidence": true
+            },
+            "comment": {
+              "type": "string",
+              "method": "extract",
+              "description": "Complete operational narrative or remarks for this individual time log activity, associated with labels such as 'Comment', 'Comments', 'Activity', 'Operations', or 'Description'.",
+              "estimateSourceAndConfidence": true
+            },
+            "code": {
+              "type": "string",
+              "method": "extract",
+              "description": "Primary operational activity code for this individual time log entry, associated with labels such as 'Code', 'Op Code', or 'Activity Code'.",
+              "estimateSourceAndConfidence": true
+            },
+            "sub_code": {
+              "type": "string",
+              "method": "extract",
+              "description": "Secondary or detailed operational sub-code for this individual time log entry, associated with labels such as 'Sub Code', 'Sub-Code', or 'Phase Code'.",
+              "estimateSourceAndConfidence": true
+            },
+            "duration_value": {
+              "type": "number",
+              "method": "extract",
+              "description": "Numeric elapsed duration of this individual operational activity entry, associated with labels such as 'Dur', 'Duration', 'Elapsed', or 'Hrs'.",
+              "estimateSourceAndConfidence": true
+            },
+            "duration_unit": {
+              "type": "string",
+              "method": "extract",
+              "description": "Unit of measurement expressly stated for the time log activity duration, such as 'hr', 'hrs', or 'min'.",
+              "estimateSourceAndConfidence": true
+            },
+            "activity_kind": {
+              "type": "string",
+              "method": "classify",
+              "description": "Classification of the operational activity actually performed during this individual time-log entry in the current reporting period. Distinguish performed new-formation drilling from planned/next-24-hour targets, historical summaries, reaming/backreaming/washing, and cement or shoe drill-out without documented new formation.",
+              "enum": [
+                "new_formation_drilling",
+                "rig_move",
+                "other",
+                "unknown"
+              ],
+              "enumDescriptions": {
+                "new_formation_drilling": "Performed drilling activity that cuts new formation / new hole on the current well during this reporting period (not planned/future targets, historical summaries, reaming/washing/wiper trips, or cement/float/shoe drill-out without documented new formation).",
+                "rig_move": "Performed rig move, skidding, jacking, towing, anchoring, positioning, or rig-down/rig-up transit operations.",
+                "other": "Other performed operational activity that is neither new-formation drilling nor rig move (such as casing, cementing, surveying, logging, tripping, BHA makeup, BOP testing, standby/WOW, reaming/washing, or cement drill-out without new formation).",
+                "unknown": "Activity kind cannot be determined unambiguously from the entry."
+              },
+              "estimateSourceAndConfidence": true
+            },
+            "new_hole_interval": {
+              "type": "object",
+              "description": "Optional measured-depth interval of actual new formation drilled during the current reporting period, tied directly to this individual performed-drilling activity entry. Do not populate from planned target depths, 06:00 or midnight static depth snapshots, casing depths, reaming-only intervals, or cement drill-out without documented new formation.",
+              "properties": {
+                "from_md": {
+                  "type": "number",
+                  "method": "extract",
+                  "description": "Starting measured depth of the actual new-hole interval drilled in this activity entry.",
+                  "estimateSourceAndConfidence": true
+                },
+                "to_md": {
+                  "type": "number",
+                  "method": "extract",
+                  "description": "Ending measured depth of the actual new-hole interval drilled in this activity entry.",
+                  "estimateSourceAndConfidence": true
+                },
+                "unit": {
+                  "type": "string",
+                  "method": "extract",
+                  "description": "Explicitly stated measured-depth basis and unit for this new-hole interval, such as 'mMD', 'ftMD', 'm', or 'ft'.",
+                  "estimateSourceAndConfidence": true
+                }
+              }
+            }
+          }
+        }
+      },
+      "survey_data": {
+        "type": "array",
+        "description": "Complete list of directional wellbore survey station records from the report, associated with labels such as 'Survey Data', 'Directional Survey', or 'Wellbore Surveys'.",
+        "items": {
+          "type": "object",
+          "description": "One directional wellbore survey station record.",
+          "properties": {
+            "measured_depth_value": {
+              "type": "number",
+              "method": "extract",
+              "description": "Numeric measured depth of this directional survey station, associated with labels such as 'MD' or 'Measured Depth'.",
+              "estimateSourceAndConfidence": true
+            },
+            "measured_depth_unit": {
+              "type": "string",
+              "method": "extract",
+              "description": "Unit of measurement expressly stated for the directional survey measured depth, such as 'm' or 'ft'.",
+              "estimateSourceAndConfidence": true
+            },
+            "inclination_value": {
+              "type": "number",
+              "method": "extract",
+              "description": "Numeric wellbore inclination angle at this directional survey station, associated with labels such as 'Incl', 'Inc', or 'Inclination'.",
+              "estimateSourceAndConfidence": true
+            },
+            "inclination_unit": {
+              "type": "string",
+              "method": "classify",
+              "description": "Angular unit of measurement indicated for wellbore inclination in the directional survey.",
+              "enum": [
+                "deg",
+                "rad",
+                "unknown"
+              ],
+              "enumDescriptions": {
+                "deg": "Degrees, indicated by labels or symbols such as 'deg', 'degrees', '\u00b0', or a garbled degree symbol (such as '?') associated with inclination.",
+                "rad": "Radians, indicated by 'rad' or 'radians'.",
+                "unknown": "No angular unit is indicated for inclination."
+              },
+              "estimateSourceAndConfidence": true
+            },
+            "azimuth_value": {
+              "type": "number",
+              "method": "extract",
+              "description": "Numeric wellbore azimuth direction at this directional survey station, associated with labels such as 'Azm', 'Azi', or 'Azimuth'.",
+              "estimateSourceAndConfidence": true
+            },
+            "azimuth_unit": {
+              "type": "string",
+              "method": "classify",
+              "description": "Angular unit of measurement indicated for wellbore azimuth in the directional survey.",
+              "enum": [
+                "deg",
+                "rad",
+                "unknown"
+              ],
+              "enumDescriptions": {
+                "deg": "Degrees, indicated by labels or symbols such as 'deg', 'degrees', '\u00b0', or a garbled degree symbol (such as '?') associated with azimuth.",
+                "rad": "Radians, indicated by 'rad' or 'radians'.",
+                "unknown": "No angular unit is indicated for azimuth."
+              },
+              "estimateSourceAndConfidence": true
+            },
+            "method": {
+              "type": "string",
+              "method": "extract",
+              "description": "Survey measurement tool or calculation method for this station, such as 'MWD', 'Gyro', 'EMS', or 'Projection', associated with labels such as 'Method', 'Tool', or 'Survey Type'.",
+              "estimateSourceAndConfidence": true
+            }
+          }
+        }
+      },
+      "well_id": {
+        "description": "The current report's unambiguous current-well designation from the header, such as a value labeled Well No., Well Number, Well ID, or Well Name, or the clearly displayed current-well designation immediately beneath the operator/title area. Extract only the exact header value, preserving hyphens, underscores, and casing. Do not infer it from the filename, target/next/offset/prior wells, rig, field, slot, branch, or any other well context. Leave absent when not unambiguously reported.",
+        "estimateSourceAndConfidence": true,
+        "method": "extract",
+        "type": "string"
+      },
+      "report_date": {
+        "type": "date",
+        "method": "extract",
+        "description": "Operational reporting date for this Daily Drilling Report as explicitly stated in the report header, associated with labels such as 'Report Date', 'Date', or 'Operations Date'. Do not infer the date from the file name, adjacent reports, spud date, or document print/export timestamps. Leave absent when not unambiguously reported.",
+        "estimateSourceAndConfidence": true
+      },
+      "reported_drilling_hours": {
+        "type": "number",
+        "method": "extract",
+        "description": "Daily total drilling hours for the current reporting period explicitly stated in a labeled daily summary (such as 'Drilling Hours', 'Hrs Drilling', or 'Total Drilling Time'), in hours. Extract explicit zero (0) when printed; do not infer zero when omitted, and do not copy cumulative bit-run hours or total reporting period hours.",
+        "estimateSourceAndConfidence": true
+      },
+      "reporting_period_hours": {
+        "type": "number",
+        "method": "extract",
+        "description": "Total duration of the current reporting period explicitly stated in the report header or summary (such as '24 hrs', 'Period: 24.0 hr', or '12 hrs'), in hours. Do not assume 24 hours if not explicitly stated.",
+        "estimateSourceAndConfidence": true
+      }
+    }
+  },
+  "models": {
+    "completion": "gpt-6-astra",
+    "embedding": "text-embedding-3-large"
+  },
+  "processingLocation": "geography"
+}

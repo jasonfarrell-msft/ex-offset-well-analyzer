@@ -21,7 +21,7 @@ export function sourceRegions(source, content, budget) {
     }
     const [pageNumber, ...coordinates] = tokens.map(Number);
     const page = pages.get(pageNumber);
-    if (!Number.isInteger(pageNumber) || pageNumber < 1 || pageNumber > 10 || !page
+    if (!Number.isInteger(pageNumber) || pageNumber < 1 || pageNumber > 62 || !page
       || !['inch', 'pixel'].includes(content.unit)
       || !Number.isFinite(page.width) || page.width <= 0
       || !Number.isFinite(page.height) || page.height <= 0) {

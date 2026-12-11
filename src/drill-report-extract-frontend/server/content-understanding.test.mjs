@@ -203,3 +203,33 @@ test('reconciliation distinguishes confirmed terminal failure or cancellation fr
 test('caps upstream response bytes', async () => {
   await assert.rejects(readBoundedJson(new Response('123456'), 5), { code: 'result_too_large' });
 });
+
+test('GA 2025-11-01 KOC extractor omits allowInputTruncation and rejects mismatched preview polling URLs', async () => {
+  const seenUrls = [];
+  const gaLocation = `${config.endpoint}/contentunderstanding/analyzerResults/koc-op-1?api-version=2025-11-01`;
+  const previewLocation = `${config.endpoint}/contentunderstanding/analyzerResults/koc-op-1?api-version=2026-06-01-preview`;
+  const kocClient = new ContentUnderstanding(config, credential, {
+    analyzerId: config.kocAnalyzerId,
+    apiVersion: config.kocApiVersion,
+    delay: async () => {},
+    fetchImpl: async (url, options = {}) => {
+      seenUrls.push({ url, method: options.method ?? 'GET' });
+      if (url.endsWith('/contentunderstanding/analyzers/koc_drill_report_v1?api-version=2025-11-01')) {
+        return Response.json({ status: 'ready' });
+      }
+      if (options.method === 'POST') {
+        assert.equal(url, `${config.endpoint}/contentunderstanding/analyzers/koc_drill_report_v1:analyzeBinary?api-version=2025-11-01`);
+        assert.equal(url.includes('allowInputTruncation'), false);
+        return new Response(null, { status: 202, headers: { 'Operation-Location': gaLocation } });
+      }
+      if (url === gaLocation) {
+        return Response.json({ status: 'Succeeded', result: { contents: [] } });
+      }
+      throw new Error(`Unexpected URL: ${url}`);
+    },
+  });
+  await kocClient.verify();
+  await kocClient.analyze(Buffer.from('%PDF-koc'));
+  assert.equal(seenUrls.filter(u => u.method === 'POST').length, 1);
+  await assert.rejects(() => kocClient.reconcile(previewLocation), { code: 'invalid_operation' });
+});

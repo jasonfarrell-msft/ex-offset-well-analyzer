@@ -2,7 +2,7 @@
 
 This deployment is independent of `infra/container-app/` and `src/app/`.
 It creates only a Linux S1 plan and web app in the existing well history resource
-group, plus one account-scoped Content Understanding Reader assignment.
+group, plus one account-scoped Foundry User assignment.
 It does not create, tag, update, or delete either existing resource group.
 
 ## Fabric Key Vault milestone (additive deployment)
@@ -162,7 +162,7 @@ after startup settled; no second ZIP upload was needed.
 | Runtime / scale | Node.js 24 LTS, Linux S1, one instance/process |
 | Authentication | Anonymous visitors; system-assigned backend identity |
 | Foundry group / account | Existing `rg-client-sandbox-eus2-mx01` / `foundry-sandbox-swc-mx01` |
-| Identity grant | Content Understanding Reader (`379c52cb-64de-498c-8b5b-c6170d6c49d4`), account scope only |
+| Identity grant | Foundry User (`53ca6127-db72-4b80-b1b0-d745d6d5456d`), account scope only |
 | Fixed compute estimate | $0.095/hour, $69.35 for 730 hours; AI/model usage and other variable charges excluded |
 
 The actual Foundry resource is in Sweden Central; hosting in Central US does not
